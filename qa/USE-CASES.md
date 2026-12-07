@@ -21,6 +21,10 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Rotate only pages 2 and 4 of a document (pdf)
 - [x] Crop margins bigger than the page are refused (pdf)
 - [x] Page numbers with an empty "Start at" (regression)
+- [x] Add a note in Hebrew + English to an invoice, where clicked, also on turned pages (edit)
+- [x] Redact an account number: it is gone from the file, not only covered (edit)
+- [x] Highlight, white-out, add a logo and a line (edit)
+- [ ] Fix a typo: white-out a word and type the right one on top, matching the font size
 
 ## Converting
 - [x] Word / Excel / PowerPoint → PDF, Hebrew text kept, formulas computed (documents)

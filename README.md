@@ -8,10 +8,10 @@ Private file tools (PDF, images, archives, Office, OCR, video) that run **inside
 - Run locally: `npm start` serves `dist/` with the production security headers → http://127.0.0.1:5173 (`npm run dev` for hot reload, without the headers)
 - Update libraries: `npm i && npm run vendor`
 - Code: `src/` is the UI, `src/engine/` the tool logic, `public/workers/` the processing workers, `public/vendor/` the processing libraries (copied from npm by `copy-vendor.sh`)
-- Release + deploy: bump `VERSION` in `public/sw.js`, then `npm run deploy` (builds, signs, deploys, verifies production)
+- Release + deploy: `npm run deploy` (builds, signs, deploys, verifies production)
 
 ## Tools
-- **PDF:** merge, split, organize (visual reorder/rotate/delete), rotate, remove pages, compress (strong / extreme downsample, lossless), PDF→JPG/PNG, images→PDF, sign (draw or type), fill forms, watermark, page numbers, crop, protect (AES-256), unlock, repair
+- **PDF:** merge, split, organize (visual reorder/rotate/delete), rotate, remove pages, compress (strong / extreme downsample, lossless), PDF→JPG/PNG, images→PDF, edit (text in any language, highlight, white-out, true redaction, image, line), sign (draw or type), fill forms, watermark, page numbers, crop, protect (AES-256), unlock, repair
 - **Images:** convert/resize (incl. HEIC), shrink
 - **Archives:** extract ZIP/RAR/7z, create ZIP
 - **Office → PDF:** Word, Excel, PowerPoint, ODF, RTF, TXT/CSV (LibreOffice compiled to WASM)

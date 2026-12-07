@@ -10,7 +10,7 @@ export type Field = {
   choice?: boolean;                                 // show as cards (Kibo Choicebox) instead of a dropdown
   showIf?: (o: Record<string, string>) => boolean;
 };
-export type PanelKind = "organize" | "sign" | "fill";
+export type PanelKind = "organize" | "sign" | "fill" | "edit";
 export type Ctx = { progress: (msg: string, pct?: number) => void };
 export type Tool = {
   group: string; id: string; title: string; desc: string; accept: string; multiple: boolean; check: (f: File) => boolean;
@@ -167,6 +167,8 @@ export const TOOLS: Tool[] = [
     } },
 
   // ----- Edit
+  { group: "Edit", id: "edit", title: "Edit PDF", desc: "Add text in any language, highlight, white-out, redact private details for good, add an image or a line.", ...PDF, multiple: false,
+    panel: "edit", run: async ([f], _o, st) => call("pdf", "edit", await one(f), await st.opts()) },
   { group: "Edit", id: "sign", title: "Sign PDF", desc: "Draw or type your signature and click where it goes. A visual signature, not a certified digital one.", ...PDF, multiple: false,
     panel: "sign", run: async ([f], _o, st) => call("pdf", "sign", await one(f), await st.opts()) },
   { group: "Edit", id: "fill", title: "Fill form", desc: "Fill in the form fields of a PDF form.", ...PDF, multiple: false,

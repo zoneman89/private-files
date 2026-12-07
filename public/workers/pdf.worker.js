@@ -85,6 +85,19 @@ function visualOrder(s) {
   }
   return runs.reverse().map(r => r.kind === "ltr" ? r.text : [...r.text].reverse().map(c => mirror[c] ?? c).join("")).join("");
 }
+// the page as a viewer shows it (crop box, turned by /Rotate): size in points, and a map from
+// shown coordinates (points from the top-left) to PDF user space
+function viewOf(p) {
+  const b = p.getCropBox(), W = b.width, H = b.height;
+  const r = ((p.getRotation().angle % 360) + 360) % 360;
+  const vw = r % 180 ? H : W, vh = r % 180 ? W : H;
+  const at = (u, v) => {
+    const fu = u / vw, fv = v / vh;
+    const [x, y] = r === 90 ? [fv * W, fu * H] : r === 180 ? [W - fu * W, fv * H] : r === 270 ? [W - fv * W, H - fu * H] : [fu * W, H - fv * H];
+    return { x: b.x + x, y: b.y + y };
+  };
+  return { vw, vh, at, rot: degrees(r) };
+}
 const pdfOut = async (name, doc) => ({ name, type: "application/pdf", data: await doc.save({ useObjectStreams: true }) });
 
 const ops = {
@@ -294,6 +307,54 @@ const ops = {
     const iw = W * Number(w), ih = (iw * img.height) / img.width;
     p.drawImage(img, { x: W * Number(x) - iw / 2, y: H - H * Number(y) - ih / 2, width: iw, height: ih });
     return [await pdfOut(`${base(f.name)}-signed.pdf`, doc)];
+  },
+
+  // Edit: items placed on the page as shown (fractions, top-left origin). flat = pages to replace by an image
+  // (rendered by the page with the redaction boxes burnt in), so redacted text is gone from the file, not hidden.
+  async edit([f], { items = [], flat = {} }) {
+    if (!items.length && !Object.keys(flat).length) throw new Error("Add something to the page first: text, a highlight, a box, an image or a line.");
+    const src = await load(f);
+    let doc = src;
+    const flatPages = new Set(Object.keys(flat).map(Number));
+    if (flatPages.size) {
+      // a fresh document: copyPages brings only what the kept pages use, so the redacted page's text and fonts are not written
+      doc = await PDFDocument.create();
+      const keep = src.getPageIndices().filter(i => !flatPages.has(i));
+      const copied = await doc.copyPages(src, keep);
+      for (const i of src.getPageIndices()) {
+        if (flatPages.has(i)) {
+          const { jpg, w, h } = flat[i];
+          const p = doc.addPage([w, h]);
+          p.drawImage(await doc.embedJpg(jpg), { x: 0, y: 0, width: w, height: h });
+        } else doc.addPage(copied[keep.indexOf(i)]);
+      }
+    }
+    const hex = c => rgb(parseInt(c.slice(1, 3), 16) / 255, parseInt(c.slice(3, 5), 16) / 255, parseInt(c.slice(5, 7), 16) / 255);
+    let helv = null, uni = null;
+    const fontFor = async t => /[^\x20-\x7E\xA0-\xFF\n]/.test(t) ? (uni ??= await unicodeFont(doc)) : (helv ??= await doc.embedFont(StandardFonts.Helvetica));
+    for (const it of items) {
+      const p = doc.getPage(Number(it.page));
+      if (!p) throw new Error(`There is no page ${Number(it.page) + 1}`);
+      const v = viewOf(p);
+      if (it.type === "text") {
+        const font = await fontFor(it.text), size = Number(it.size) || 12;
+        it.text.split("\n").forEach((line, k) => {
+          const shown = it.rtl ? visualOrder(line) : line;
+          const w = font.widthOfTextAtSize(shown, size);
+          const left = it.x * v.vw - (it.rtl ? w : 0), base = it.y * v.vh + size * (0.125 + 0.82) + k * size * 1.25;
+          p.drawText(shown, { ...v.at(left, base), size, font, color: hex(it.color || "#111827"), rotate: v.rot });
+        });
+      } else if (it.type === "line") {
+        p.drawLine({ start: v.at(it.x * v.vw, it.y * v.vh), end: v.at(it.x2 * v.vw, it.y2 * v.vh), thickness: 1.5, color: hex(it.color || "#111827") });
+      } else {
+        // boxes and images: drawn from their bottom-left corner as shown, turned with the page
+        const box = { ...v.at(it.x * v.vw, (it.y + it.h) * v.vh), width: it.w * v.vw, height: it.h * v.vh, rotate: v.rot };
+        if (it.type === "highlight") p.drawRectangle({ ...box, color: rgb(1, 0.87, 0.2), opacity: 0.4, blendMode: "Multiply" });
+        else if (it.type === "whiteout") p.drawRectangle({ ...box, color: rgb(1, 1, 1) });
+        else if (it.type === "image") p.drawImage(await doc.embedPng(it.png), box);
+      }
+    }
+    return [await pdfOut(`${base(f.name)}-edited.pdf`, doc)];
   },
 
   async formFields([f]) {

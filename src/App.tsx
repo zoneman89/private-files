@@ -19,6 +19,7 @@ import { ToolIcon } from "@/components/icons";
 import { FillPanel } from "@/components/panels/FillPanel";
 import { OrganizePanel } from "@/components/panels/OrganizePanel";
 import { SignPanel } from "@/components/panels/SignPanel";
+import { EditPanel } from "@/components/panels/EditPanel";
 import { initPrivacy, markFileAdded, resetSession } from "@/engine/privacy";
 import { call, resetWorkers, warmUp, type Output } from "@/engine/rpc";
 import { ENGINE_INFO, loadOcr, loadOffice } from "@/engine/engines";
@@ -27,7 +28,7 @@ import { useTheme } from "@/hooks/useTheme";
 import { cn } from "@/lib/utils";
 
 const fmt = (n: number) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n / 1024).toFixed(1)} KB` : `${(n / 1048576).toFixed(1)} MB`;
-const PANELS = { organize: OrganizePanel, sign: SignPanel, fill: FillPanel };
+const PANELS = { organize: OrganizePanel, sign: SignPanel, fill: FillPanel, edit: EditPanel };
 const DROP_ACCEPT: Record<string, Record<string, string[]> | undefined> = {
   ".pdf,application/pdf": { "application/pdf": [".pdf"] },
   "image/*,.heic,.heif": { "image/*": [".heic", ".heif", ".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp", ".avif"] },
