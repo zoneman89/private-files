@@ -27,7 +27,15 @@ async function runQpdf(input, args) {
 }
 const MM = 72 / 25.4;
 
-const load = f => PDFDocument.load(f.data, { ignoreEncryption: true });
+// Restricted PDFs (no password to open, but "no printing/copying" with an owner password) are encrypted all the
+// same, and pdf-lib cannot read encrypted content: decrypt with qpdf first (an empty user password opens them).
+async function load(f) {
+  const doc = await PDFDocument.load(f.data, { ignoreEncryption: true });
+  if (!doc.isEncrypted) return doc;
+  const { rc, data } = await runQpdf(f.data, ["--password=", "--decrypt", "IN", "OUT"]);
+  if ((rc !== 0 && rc !== 3) || !data) throw new Error(`${f.name} is password-protected. Open it with “Unlock PDF” first.`);
+  return PDFDocument.load(data);
+}
 
 // "1-3, 5, 8-" -> zero-based page indexes (empty = all pages)
 function parsePages(spec, count) {
@@ -64,6 +72,7 @@ async function unicodeFont(doc) {
 // Runs of Hebrew are reversed letter by letter; Latin words and numbers ("Tel Aviv", "12.5") stay as they are;
 // the runs themselves go in reverse order, and brackets are mirrored. Enough for names, addresses and short answers.
 function visualOrder(s) {
+  if (s.includes("\n")) return s.split("\n").map(visualOrder).join("\n");   // line by line: lines keep their order
   if (!/[\u0590-\u05FF]/.test(s)) return s;
   const mirror = { "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "<": ">", ">": "<" };
   const runs = [];
@@ -193,7 +202,8 @@ const ops = {
       const n = doc.getPageCount(), first = skipFirst === "yes" ? 1 : 0;
       for (let i = first; i < n; i++) {
         const p = doc.getPage(i);
-        const num = Number(start) + i - first, total = Number(start) + n - 1 - first;
+        const from = Number.isFinite(parseInt(start)) ? parseInt(start) : 1;   // an empty "Start at" means 1
+        const num = from + i - first, total = from + n - 1 - first;
         const label = format === "n" ? `${num}` : format === "nofN" ? `${num} / ${total}` : `Page ${num} of ${total}`;
         const fs = Number(size), tw = font.widthOfTextAtSize(label, fs);
         const { width: W, height: H } = p.getSize();
@@ -311,6 +321,14 @@ const ops = {
       const fl = form.getFieldMaybe(name);
       if (!fl) continue;
       const type = fieldType(fl);
+      // a multi-line box with "auto" font size (Acrobat's default, size 0) or a size too big for the answer makes
+      // pdf-lib draw one giant line: use a size at which every line of the answer fits in the box
+      if (type === "text" && fl.isMultiline()) {
+        const box = fl.acroField.getWidgets()[0]?.getRectangle();
+        const lines = Math.max(1, String(v).split("\n").length);
+        const size = Number(/([\d.]+)\s+Tf/.exec(fl.acroField.getDefaultAppearance() || "")?.[1] || 0);
+        if (box && (!size || size * lines * 1.3 > box.height)) fl.setFontSize(Math.max(6, Math.min(12, Math.floor(box.height / (lines * 1.3)))));
+      }
       if (type === "text" && font && /[^\x00-\xFF]/.test(String(v))) {
         // the appearance is drawn left to right, so it gets the visual order; the field keeps the real text
         fl.setText(visualOrder(String(v)));

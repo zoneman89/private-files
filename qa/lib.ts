@@ -40,16 +40,20 @@ export class App {
     return this.page.evaluate(async ({ tool, payload, opts, panel }) => {
       const tick = (ms: number) => new Promise(r => setTimeout(r, ms));
       const r = (window as any).__raf;
+      const until = async (ok: () => boolean, what: string) => { for (let i = 0; i < 100; i++) { if (ok()) return; await tick(50); } throw new Error("harness: timed out waiting for " + what); };
       [...document.querySelectorAll("button")].find(b => /Clear everything/.test(b.textContent || ""))?.click();
-      await tick(150);
-      r.setTool(tool); await tick(150);
+      await until(() => !r.files().length && !r.outputs().length, "Clear");
+      r.setTool(tool);
+      await until(() => r.tool() === tool, "tool switch");
       for (const [k, v] of Object.entries(opts)) r.setOpt(k, v);
       for (let i = 0; i < 240 && document.querySelector("#engine")?.getAttribute("data-state") === "loading"; i++) await tick(500);
       const eng = document.querySelector("#engine");
       if (eng?.getAttribute("data-state") === "error") return { kind: "error", status: "engine: " + eng.textContent, outputs: [], ms: 0, privacy: "" };
       const bytes = (b64: string) => Uint8Array.from(atob(b64), c => c.charCodeAt(0));
+      const before = r.files().length;
       r.addFiles(payload.map(f => new File([bytes(f.b64)], f.name, { type: f.type })));
-      await tick(250);
+      await until(() => r.files().length !== before || !payload.length, "files added").catch(() => {});   // rejected files never arrive
+      await tick(100);
       if (panel) {
         for (let i = 0; i < 60 && !r.panelReady(); i++) await tick(250);
         const hook = r.panel().test;
@@ -155,7 +159,7 @@ export async function pdf(buf: Uint8Array) {
     sizes: doc.getPages().map(p => p.getSize()), rotations: doc.getPages().map(p => p.getRotation().angle),
     form: doc.isEncrypted ? [] : doc.getForm().getFields().map(f => f.getName()),
     values: Object.fromEntries((doc.isEncrypted ? [] : doc.getForm().getFields()).map(f => [f.getName(),
-      "getText" in f ? (f as any).getText() : "isChecked" in f ? (f as any).isChecked() : "getSelected" in f ? (f as any).getSelected()?.[0] : undefined])),
+      "getText" in f ? (f as any).getText() : "isChecked" in f ? (f as any).isChecked() : "getSelected" in f ? [(f as any).getSelected()].flat()[0] : undefined])),
   };
 }
 export async function pdfText(buf: Uint8Array) {

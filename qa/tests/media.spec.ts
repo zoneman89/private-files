@@ -50,3 +50,10 @@ test.describe("Video & audio", () => {
     expect(outs.map(o => o.name)).toEqual(["clip.mp4", "second.mp4"]);
   });
 });
+
+test("vertical phone video stays vertical when compressed to 720p (explore 2026-12-07)", async ({ app }) => {
+  const v = await app.video(2, { w: 720, h: 1280, audio: false });
+  const [o] = await app.ok("vcompress", [v], { quality: "medium", maxHeight: "720" });
+  const m = await app.media(o);
+  expect(m.height, `${m.width}×${m.height}`).toBeGreaterThan(m.width);
+});

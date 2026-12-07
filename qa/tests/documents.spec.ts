@@ -142,3 +142,20 @@ test.describe("OCR", () => {
     expect(t.data.toString()).toMatch(/Page two/);
   });
 });
+
+test.describe("More use cases (explore 2026-12-07)", () => {
+  test("English statement with (1,200.00) negatives → CSV numbers in the right columns", async ({ app }) => {
+    const want = readFileSync(fileURLToPath(new URL("../fixtures/statement-en.expected.tsv", import.meta.url)), "utf8").trim().split("\n").map(l => l.split("\t"));
+    const [p] = await app.ok("office", [fixture("statement-en.docx")]);
+    const [csv] = await app.ok("docconv", [asIn(p)], { to: "csv" });
+    const rows = csvRows(csv.data).filter(r => /^\d\d\/01\/2026$/.test(r[0]));
+    expect(rows).toHaveLength(want.length - 1);
+    const num = (s: string) => (s.startsWith("(") ? -1 : 1) * Number(s.replace(/[(),]/g, ""));
+    for (const [i, r] of rows.entries()) expect([r[0], Number(r[2]), Number(r[3])], `row ${i + 1}: ${r.join("|")}`).toEqual([want[i + 1][0], num(want[i + 1][2]), num(want[i + 1][3])]);
+  });
+  test("Excel with 3 sheets → Word: every sheet's data", async ({ app }) => {
+    const [o] = await app.ok("docconv", [fixture("three-sheets.xlsx")], { to: "docx" });
+    const t = xmlText(zipText(o.data, "word/document.xml"));
+    for (const s of ["Q1 item 1", "Q2 item 3", "Q3 item 2", "3022"]) expect(t).toContain(s);
+  });
+});

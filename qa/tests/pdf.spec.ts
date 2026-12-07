@@ -1,5 +1,5 @@
 // PDF tools: organize, edit, security. Each test checks the output itself (pages, rotation, encryption, text), not just "a file came out".
-import { test, expect, makePdf, pdf, pdfText, imageInfo, asIn, magic } from "../lib";
+import { test, expect, makePdf, pdf, pdfText, imageInfo, asIn, magic, fixture } from "../lib";
 
 test.describe("Organize", () => {
   test("merge keeps order and every page", async ({ app }) => {
@@ -183,5 +183,38 @@ test.describe("Security", () => {
     const r = await app.run("repair", [broken]);
     expect(r.kind === "done" || /could not|damaged|repair/i.test(r.status), r.status).toBe(true);
     if (r.kind === "done") expect((await pdf(r.outputs[0].data)).pages).toBeGreaterThan(0);
+  });
+});
+
+test.describe("More use cases (explore 2026-12-07)", () => {
+  test("rotate only pages 2 and 4", async ({ app }) => {
+    const [o] = await app.ok("rotate", [await makePdf(5)], { angle: "90", pages: "2, 4" });
+    expect((await pdf(o.data)).rotations).toEqual([0, 90, 0, 90, 0]);
+  });
+  test("rotate: a page listed twice ('2, 2-3') turns once; a page outside is explained", async ({ app }) => {
+    const [o] = await app.ok("rotate", [await makePdf(3)], { angle: "180", pages: "2, 2-3" });
+    expect((await pdf(o.data)).rotations).toEqual([0, 180, 180]);
+    expect(await app.fails("rotate", [await makePdf(2)], { angle: "90", pages: "3" })).toMatch(/outside 1–2/);
+  });
+  test("merge 30 files at once", async ({ app }) => {
+    const files = await Promise.all([...Array(30)].map((_, i) => makePdf(1 + (i % 3)).then(f => ({ ...f, name: `part-${i + 1}.pdf` }))));
+    const [m] = await app.ok("merge", files);
+    expect((await pdf(m.data)).pages).toBe(60);
+  });
+  test("owner-password-only PDF: unlock without a password, and PDF → JPG", async ({ app }) => {
+    const f = fixture("owner-only.pdf", "application/pdf");
+    const [o] = await app.ok("unlock", [f], { password: "" });
+    expect((await pdf(o.data)).encrypted).toBe(false);
+    expect((await pdfText(o.data))[2]).toContain("Restricted page 3 of 3");
+    expect(await app.ok("pdf2img", [f], { format: "image/png", dpi: "72" })).toHaveLength(3);
+  });
+  test("fill a form with a radio button and a multi-line field", async ({ app }) => {
+    const [o] = await app.ok("fill", [fixture("radio-form.pdf", "application/pdf")], { flatten: "no" },
+      [["set", "plan", "pro"], ["set", "notes", "Line one\nLine two\nLine three"], ["set", "name", "Dana"]]);
+    const v = (await pdf(o.data)).values;
+    expect(v).toMatchObject({ plan: "pro", notes: "Line one\nLine two\nLine three", name: "Dana" });
+  });
+  test("crop margins bigger than the page are refused", async ({ app }) => {
+    await app.fails("crop", [await makePdf(1)], { top: "200", bottom: "200", left: "10", right: "10" });
   });
 });

@@ -54,12 +54,46 @@ async function decodeHeic(f: File) {
   const blob = await heicTo({ blob: f, type: "image/png" });
   return new File([blob], f.name.replace(/\.(heic|heif)$/i, ".png"), { type: "image/png" });
 }
+// EXIF orientation of a JPEG (1 = upright, 2-8 = flipped/rotated); 1 when absent
+export function exifOrientation(b: Uint8Array): number {
+  try { return readOrientation(b); } catch { return 1; }   // a truncated or odd header is treated as upright
+}
+function readOrientation(b: Uint8Array): number {
+  if (b[0] !== 0xff || b[1] !== 0xd8) return 1;
+  const v = new DataView(b.buffer, b.byteOffset, b.byteLength);
+  for (let i = 2; i + 4 < b.length;) {
+    if (b[i] !== 0xff) return 1;
+    const marker = b[i + 1], len = v.getUint16(i + 2);
+    if (marker === 0xe1 && v.getUint32(i + 4) === 0x45786966) {          // "Exif"
+      const t = i + 10, le = v.getUint16(t) === 0x4949;
+      const ifd = t + v.getUint32(t + 4, le), count = v.getUint16(ifd, le);
+      for (let k = 0; k < count; k++) {
+        const e = ifd + 2 + k * 12;
+        if (e + 10 > b.length) return 1;
+        if (v.getUint16(e, le) === 0x0112) return v.getUint16(e + 8, le);
+      }
+      return 1;
+    }
+    if (marker === 0xda) return 1;                                         // image data starts: no EXIF
+    i += 2 + len;
+  }
+  return 1;
+}
+
 // PNG/JPEG pass through; HEIC and everything else become PNG (for PDF embedding / the canvas)
 export async function normalizeImages(files: File[], keepJpegPng = true) {
   const out: File[] = [];
   for (let f of files) {
     if (isHeic(f)) f = await decodeHeic(f);
-    if (keepJpegPng && /image\/(png|jpeg)/.test(f.type)) { out.push(f); continue; }
+    // a phone photo taken upright is stored sideways plus an EXIF "rotate me" tag, which PDFs ignore:
+    // such JPEGs are re-encoded upright (the image worker's decoder applies the tag)
+    if (keepJpegPng && f.type === "image/png") { out.push(f); continue; }
+    if (keepJpegPng && f.type === "image/jpeg") {
+      if (exifOrientation(new Uint8Array(await f.slice(0, 128 * 1024).arrayBuffer())) <= 1) { out.push(f); continue; }
+      const [jpg] = await call("image", "convert", [await toPayload(f)], { format: "image/jpeg", quality: 0.92 });
+      out.push(new File([jpg.data as BlobPart], f.name, { type: "image/jpeg" }));
+      continue;
+    }
     if (keepJpegPng) {
       const [png] = await call("image", "convert", [await toPayload(f)], { format: "image/png", quality: 1 });
       out.push(new File([png.data as BlobPart], png.name, { type: png.type }));

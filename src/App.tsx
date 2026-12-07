@@ -81,7 +81,8 @@ export default function App() {
 
   const addFiles = useCallback((list: FileList | File[]) => {
     const t = S.current.tool, incoming = [...list].filter(Boolean), ok = incoming.filter(f => t.check(f));
-    setStatus(ok.length < incoming.length ? { msg: `${incoming.length - ok.length} file(s) skipped: not supported by "${t.title}"`, kind: "error" } : { msg: "", kind: "info" });
+    setStatus(ok.length < incoming.length ? { msg: `${incoming.length - ok.length} file(s) skipped: not supported by "${t.title}"`, kind: "error" }
+      : !t.multiple && ok.length > 1 ? { msg: `"${t.title}" works on one file at a time: using ${ok[0].name}.`, kind: "info" } : { msg: "", kind: "info" });
     if (!ok.length) return;
     markFileAdded();
     setFiles(fs => t.multiple ? fs.concat(ok) : [ok[0]]);
@@ -131,7 +132,7 @@ export default function App() {
     (window as any).__raf = {
       TOOLS, call, outputs: () => S.current.outputs, panel: () => S.current.panel, panelReady: () => !!S.current.panel,
       setTool: (id: string) => selectTool(TOOLS.find(t => t.id === id)!), addFiles, run, setOpt: (k: string, v: string) => setOpts(o => ({ ...o, [k]: v })),
-      results: () => S.current.outputs.map(o => o.name),
+      results: () => S.current.outputs.map(o => o.name), files: () => S.current.files, tool: () => S.current.tool.id,
     };
   }, []);
 
@@ -228,7 +229,7 @@ export default function App() {
                 </div>
               )}
 
-              <Dropzone key={tool.id} accept={DROP_ACCEPT[tool.accept]} maxFiles={tool.multiple ? 0 : 1} multiple={tool.multiple}
+              <Dropzone key={tool.id} accept={DROP_ACCEPT[tool.accept]} maxFiles={0} multiple /* a one-file tool keeps the first file (addFiles) instead of rejecting a multi-file drop */
                 onDrop={fs => addFiles(fs)} onError={() => setStatus({ msg: `Not a file "${tool.title}" can use. It takes: ${acceptLabel(tool.accept)}.`, kind: "error" })}
                 className="group min-h-40 rounded-2xl border-2 border-dashed bg-muted/20 transition-colors hover:border-primary/40 hover:bg-muted/40">
                 <div className="flex flex-col items-center gap-3">

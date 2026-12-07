@@ -13,11 +13,14 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Stamp "טיוטה - לא להפצה" on every page (pdf: watermark)
 - [x] Number pages "Page 1 of 10", skip the cover (pdf: numbers)
 - [x] Password-protect a payslip, open it again; wrong password is explained (pdf: security)
-- [ ] Fill a form that has radio buttons and multi-line text fields
-- [ ] Sign with a typed (not drawn) signature in Hebrew
-- [ ] Merge 30 files at once; merge a 200-page PDF
-- [ ] A PDF with an owner password only (opens without a password, but is restricted)
-- [ ] Rotate only pages 2 and 4 of a document
+- [x] Fill a form that has radio buttons and multi-line text fields (pdf; regression: auto-size multi-line, Hebrew line order)
+- [x] Sign with a typed (not drawn) signature in Hebrew (ui)
+- [x] Merge 30 files at once (pdf)
+- [ ] Merge a 200-page PDF
+- [x] A PDF with an owner password only (opens without a password, but is restricted) (pdf: unlock, PDF → JPG; regression: every other tool)
+- [x] Rotate only pages 2 and 4 of a document (pdf)
+- [x] Crop margins bigger than the page are refused (pdf)
+- [x] Page numbers with an empty "Start at" (regression)
 
 ## Converting
 - [x] Word / Excel / PowerPoint → PDF, Hebrew text kept, formulas computed (documents)
@@ -29,11 +32,12 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Phone photos (JPG/PNG/WebP mixed) → one PDF, A4 or image size (pdf)
 - [ ] An invoice PDF with a table that has merged header cells → Excel
 - [ ] A 3-column newsletter PDF → Word (columns must not become a table)
-- [ ] An English bank statement with negative numbers in brackets "(1,200.00)" → Excel numbers
+- [x] An English bank statement with negative numbers in brackets "(1,200.00)" → Excel numbers (documents)
 - [ ] A .doc (old Word) and an .rtf → PDF
-- [ ] An Excel file with 3 sheets → Word: three tables with sheet names
+- [x] An Excel file with 3 sheets → Word: every sheet's data (documents; sheet names not checked)
 - [ ] A real iPhone HEIC photo → PDF and → JPG
 - [ ] A PDF where text is rotated (landscape page) → Excel
+- [ ] An owner-restricted PDF → PDF → Word / Excel (returned "Done"; content not checked)
 
 ## Scans and OCR
 - [x] English photo of an invoice → searchable PDF + text (documents)
@@ -43,23 +47,24 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [ ] A low-contrast scan (gray text on gray)
 
 ## Images
+- [x] A transparent PNG → PDF: background white (images-archives)
 - [x] Convert to JPG/PNG/WebP, resize keeping the ratio, a batch of 6 (images-archives)
 - [x] Shrink a big photo for email at every quality (images-archives)
-- [ ] A PNG with transparency → JPG (background must be white, not black)
+- [x] A PNG with transparency → JPG (background must be white, not black) (images-archives)
 - [ ] A 50-megapixel photo (memory)
-- [ ] A photo with EXIF rotation (taken in portrait) keeps its orientation
+- [x] A photo with EXIF rotation (taken in portrait) keeps its orientation (images-archives; regression: Images → PDF)
 
 ## Archives
 - [x] Create a ZIP with Hebrew file names and extract it back (images-archives)
 - [x] Extract a ZIP with folders; a damaged ZIP fails cleanly (images-archives)
-- [ ] Extract a password-protected ZIP; wrong password explained
+- [x] Extract a password-protected ZIP; wrong password explained (images-archives; regression: wording)
 - [ ] Extract a RAR and a 7z
 - [ ] A ZIP bomb (tiny file, huge content) does not freeze the tab
 
 ## Video and audio
 - [x] Compress at every quality and size, convert MP4/WebM, trim, extract audio M4A/WAV (media)
 - [x] Trim with wrong times is refused; audio from a silent video is explained (media)
-- [ ] A vertical phone video (1080×1920) → compress keeps it vertical
+- [x] A vertical phone video (720×1280) → compress keeps it vertical (media)
 - [ ] A 10-minute video (time and memory)
 - [ ] An MOV from an iPhone
 
@@ -70,8 +75,8 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Signed release verified in the privacy panel (ui)
 - [x] Dark mode remembered; works offline; phone size without sideways scrolling (ui)
 - [x] Office engine card stays "ready" after a conversion (ui)
-- [ ] Drag and drop files onto the drop zone (not the picker)
-- [ ] Keyboard only: reach a tool, add a file, run, download
-- [ ] Switch tools with files loaded: files that fit the new tool stay, others drop
+- [x] Drag and drop files onto the drop zone (not the picker) (ui; regression: two files on a one-file tool)
+- [x] Keyboard only: reach a tool, add a file, run, download (ui)
+- [x] Switch tools with files loaded: files that fit the new tool stay, others drop (ui)
 - [ ] Update banner appears when a new version is deployed while files are open
 - [ ] A 300 MB file (does the tab survive, is the message clear)

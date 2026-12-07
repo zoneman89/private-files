@@ -245,7 +245,14 @@ export const TOOLS: Tool[] = [
       const Archive = await libarchive();
       const arc = await Archive.open(f);
       if (o.password) await arc.usePassword(o.password);
-      const list = flatten(await arc.extractFiles());
+      let list;
+      try { list = flatten(await arc.extractFiles()); }
+      catch (e) {
+        // libarchive says "Passphrase required for this entry" / "Incorrect passphrase"
+        if (/passphrase/i.test(String((e as Error)?.message ?? e)))
+          throw new Error(o.password ? `Wrong password for ${f.name}.` : `${f.name} is password-protected. Enter its password above.`);
+        throw e;
+      }
       await arc.close?.();
       if (!list.length) throw new Error("The archive is empty");
       return Promise.all(list.map(async ({ path, file }) => ({ name: path, type: file.type || "application/octet-stream", data: new Uint8Array(await file.arrayBuffer()) })));

@@ -1,5 +1,5 @@
 // Images and archives.
-import { test, expect, imageInfo, unzip, asIn, makePdf } from "../lib";
+import { test, expect, imageInfo, unzip, asIn, makePdf, fixture, type Out, type App } from "../lib";
 
 test.describe("Images", () => {
   for (const [format, ext] of [["image/jpeg", "jpeg"], ["image/png", "png"], ["image/webp", "webp"]] as const) {
@@ -52,5 +52,48 @@ test.describe("Archives", () => {
   });
   test("extract a damaged archive fails cleanly", async ({ app }) => {
     await app.fails("extract", [{ name: "bad.zip", type: "application/zip", data: Buffer.from("PK\x03\x04 this is not really a zip") }]);
+  });
+});
+
+// colour of one pixel (fractions of width/height), decoded in the browser
+const rgbAt = (app: App, o: Out, fx: number, fy: number) => app.page.evaluate(async ({ b64, type, fx, fy }) => {
+  const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type }));
+  const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d")!; g.drawImage(bmp, 0, 0);
+  return [...g.getImageData(Math.floor(fx * (bmp.width - 1)), Math.floor(fy * (bmp.height - 1)), 1, 1).data].slice(0, 3);
+}, { b64: o.data.toString("base64"), type: o.type, fx, fy });
+
+test.describe("More use cases (explore 2026-12-07)", () => {
+  test("PNG with transparency → JPG / compressed / PDF: background is white, not black", async ({ app }) => {
+    const b64 = await app.page.evaluate(async () => {
+      const c = new OffscreenCanvas(400, 300), g = c.getContext("2d")!;
+      g.fillStyle = "#1d4ed8"; g.fillRect(150, 100, 100, 100);
+      const u8 = new Uint8Array(await (await c.convertToBlob({ type: "image/png" })).arrayBuffer());
+      let s = ""; for (const b of u8) s += String.fromCharCode(b); return btoa(s);
+    });
+    const png = { name: "logo.png", type: "image/png", data: Buffer.from(b64, "base64") };
+    for (const tool of ["convert", "shrink"] as const) {
+      const [o] = await app.ok(tool, [png], tool === "convert" ? { format: "image/jpeg" } : {});
+      expect(Math.min(...await rgbAt(app, o, 0.05, 0.05)), tool).toBeGreaterThan(240);
+    }
+    const [p] = await app.ok("images", [png], { pageSize: "fit" });
+    const [img] = await app.ok("pdf2img", [asIn(p)], { format: "image/png", dpi: "72" });
+    expect(Math.min(...await rgbAt(app, img, 0.05, 0.05))).toBeGreaterThan(240);
+  });
+  test("EXIF-rotated portrait photo stays portrait and upright (convert, shrink)", async ({ app }) => {
+    const photo = fixture("portrait-exif.jpg", "image/jpeg");
+    for (const tool of ["convert", "shrink"] as const) {
+      const [o] = await app.ok(tool, [photo], tool === "convert" ? { format: "image/png" } : {});
+      const i = imageInfo(o.data);
+      expect([i.width, i.height], tool).toEqual([600, 800]);
+      expect((await rgbAt(app, o, 0.5, 0.02))[0], `${tool}: red bar on top`).toBeGreaterThan(180);
+    }
+  });
+  test("password-protected ZIP extracts with the right password; wrong / missing password fails", async ({ app }) => {
+    const zip = fixture("secret.zip", "application/zip");
+    const outs = await app.ok("extract", [zip], { password: "s3cret" });
+    expect(outs.map(o => o.name)).toEqual(["payroll.txt"]);
+    expect(outs[0].data.toString()).toBe("top secret payroll\n");
+    expect(await app.fails("extract", [zip], { password: "nope" })).toMatch(/pass/i);
+    expect(await app.fails("extract", [zip], {})).toMatch(/pass/i);
   });
 });
