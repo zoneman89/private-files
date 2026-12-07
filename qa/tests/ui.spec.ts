@@ -98,6 +98,10 @@ test("privacy panel: signed release verified, request log", async ({ page, error
   await open(page);
   test.skip((await page.request.get("release.json")).status() !== 200, "unsigned build (CI has no release key)");
   await page.locator("#privacyBtn").click();
+  if (process.env.QA_THROWAWAY_KEY) {   // CI build signed with a throwaway key: must be flagged, never shown as genuine
+    await expect(page.locator("#releaseState")).toHaveAttribute("data-state", "bad", { timeout: 60_000 });
+    return;
+  }
   await expect(page.locator("#releaseState")).toHaveAttribute("data-state", "good", { timeout: 60_000 });
   await expect(page.locator("#releaseState")).toContainText(/Signed release raf-v\d+/);
 });

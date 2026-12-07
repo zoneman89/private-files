@@ -21,9 +21,13 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: npm }
       - run: npm ci && npm run vendor && npm run build
+      # the real release key never leaves the maintainer's machine: sign this build with a throwaway key
+      # (the app then must report "not a signed release", which ui.spec checks)
+      - run: node release.mjs --newkey && node release.mjs
+        env: { RELEASE_KEY: "${{ runner.temp }}/throwaway.pem" }
       - run: npx playwright install --with-deps chromium
       - run: npm run qa
-        env: { QA_URL: "${{ inputs.url }}" }
+        env: { QA_URL: "${{ inputs.url }}", QA_THROWAWAY_KEY: "${{ inputs.url == '' && '1' || '' }}" }
       - if: failure()
         uses: actions/upload-artifact@v4
         with: { name: qa-report, path: "qa/report\nqa/results", retention-days: 14 }
