@@ -15,6 +15,8 @@ Private file tools (PDF, images, archives, Office, OCR, video) that run **inside
 - **Images:** convert/resize (incl. HEIC), shrink
 - **Archives:** extract ZIP/RAR/7z, create ZIP
 - **Office → PDF:** Word, Excel, PowerPoint, ODF, RTF, TXT/CSV (LibreOffice compiled to WASM)
+- **Convert documents:** Word, Excel, PowerPoint and PDF to each other, and to CSV, text, JPG or OpenDocument. Excel → Word turns sheets into Word tables (formulas computed); Word → Excel turns the document's tables into sheets.
+- **PDF → Word / PDF → Excel:** rebuilt from the PDF's text layer (`src/engine/pdftext.ts`): paragraphs, headings and tables, columns aligned by position, wrapped cells re-joined, Hebrew right to left. Written by a small built-in DOCX/XLSX writer (`src/engine/ooxml.ts`), so these two need no Office download. Layout and images are not kept; scanned PDFs need OCR first.
 - **Scan & OCR:** scanned PDF or photo → searchable PDF + text, Hebrew and English (Tesseract)
 - **Video & audio:** compress, convert (MP4/WebM), trim, extract audio (M4A/WAV), using the browser's own encoders (WebCodecs)
 

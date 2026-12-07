@@ -2,7 +2,7 @@
 // App code is served from the local cache; the network is used only to install or update the app (our own origin).
 // Heavy engines (OCR, Office) are "lazy": downloaded the first time a tool needs them, then kept in their own cache
 // across app updates (their folder names carry the engine version, so a new engine is a new path).
-const VERSION = "raf-v28";
+const VERSION = "raf-v35";
 const LAZY_CACHE = "raf-engines";
 const APP = ["./", "index.html", "sw.js", "precache.json", "release.json", "release.sig"];
 const LAZY = /\/vendor\/(ocr|office)-[^/]+\/(.+\.(wasm|data|gz)|core\/.+)$/;  // only the heavy files (wasm, data, models); small scripts refresh with every version

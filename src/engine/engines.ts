@@ -13,13 +13,15 @@ export const ENGINE_INFO: Record<EngineId, { name: string; size: string }> = {
 
 // ---------- Office → PDF (LibreOffice compiled to WebAssembly, runs in its own worker)
 let office: Promise<any> | null = null;
+let officeProgress: EngineProgress = () => {};   // whoever is waiting right now: the engine card while loading, then each conversion
 export function loadOffice(progress: EngineProgress = () => {}) {
+  if (!office) officeProgress = progress;
   return (office ??= (async () => {
     const { WorkerBrowserConverter, createWasmPaths } = await import("@matbee/libreoffice-converter/browser");
     const conv = new WorkerBrowserConverter({
       ...createWasmPaths(at(`${__OFFICE_DIR__}/`)),
       browserWorkerJs: at(`${__OFFICE_DIR__}/browser.worker.global.js`),
-      onProgress: (p: any) => progress(p?.message || "Loading Office engine…", typeof p?.percent === "number" ? p.percent : undefined),
+      onProgress: (p: any) => officeProgress(p?.message || "Loading Office engine…", typeof p?.percent === "number" ? p.percent : undefined),
     });
     await conv.initialize();
     return conv;
@@ -27,6 +29,7 @@ export function loadOffice(progress: EngineProgress = () => {}) {
 }
 export async function officeConvert(f: File, outputFormat: string, progress: EngineProgress): Promise<Output> {
   const conv = await loadOffice(progress);
+  officeProgress = progress;
   progress(`Converting ${f.name}…`);
   const r = await conv.convert(new Uint8Array(await f.arrayBuffer()), { outputFormat }, f.name);
   return { name: f.name.replace(/\.[^.]+$/, "") + "." + outputFormat, type: r.mimeType || "application/pdf", data: new Uint8Array(r.data) };

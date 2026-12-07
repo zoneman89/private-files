@@ -1,6 +1,7 @@
 // Every tool: what it accepts, its options, and how it runs. The UI is generated from this list.
 import { call, isImage, isPdf, libarchive, normalizeImages, payloads, toPayload, type Output } from "./rpc";
 import { convertMedia, ocrPage, officeConvert, type EngineId, type MediaJob } from "./engines";
+import { convertDoc, DOC_EXT, type Target } from "./docconvert";
 
 export type Option = [value: string, label: string, hint?: string];
 export type Field = {
@@ -32,6 +33,11 @@ function seconds(s: string | undefined) {
   const parts = s.split(":").map(Number);
   if (parts.some(isNaN)) throw new Error(`"${s}" is not a time (use 1:05 or 65)`);
   return parts.reduce((a, b) => a * 60 + b, 0);
+}
+async function docs(files: File[], to: Target, opts: { perPage?: boolean }, ctx: Ctx) {
+  const outs: Output[] = [];
+  for (const [i, f] of files.entries()) outs.push(...await convertDoc(f, to, opts, (m, p) => ctx.progress(files.length > 1 ? `File ${i + 1}/${files.length}: ${m}` : m, p)));
+  return outs;
 }
 async function media(files: File[], job: MediaJob, ctx: Ctx) {
   const outs: Output[] = [];
@@ -105,6 +111,17 @@ export const TOOLS: Tool[] = [
     fields: [{ id: "pageSize", label: "Page size", type: "select", choice: true, options: [["fit", "Same as image"], ["a4", "A4 with margins"]] }],
     run: async (files, o) => call("pdf", "images", await payloads(await normalizeImages(files)), o) },
 
+  { group: "Convert", id: "pdf2word", title: "PDF → Word", desc: "Editable Word document: text, headings and tables, Hebrew right to left. Layout and images are not kept.", ...PDF, multiple: true,
+    run: (files, _o, _st, ctx) => docs(files, "docx", {}, ctx) },
+  { group: "Convert", id: "pdf2excel", title: "PDF → Excel", desc: "Tables in a PDF (statements, invoices, reports) to an Excel sheet. Hebrew right to left.", ...PDF, multiple: true,
+    fields: [{ id: "sheets", label: "Sheets", type: "select", choice: true, options: [["one", "One sheet", "All pages together"], ["page", "Sheet per page"]] }],
+    run: (files, o, _st, ctx) => docs(files, "xlsx", { perPage: o.sheets === "page" }, ctx) },
+  { group: "Convert", id: "docconv", title: "Convert documents", desc: "Word, Excel, PowerPoint and PDF to each other, and to CSV, text or images. Runs LibreOffice inside this tab (one-time ≈60 MB download).",
+    accept: ".pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv", multiple: true, check: f => DOC_EXT.test(f.name), engine: "office",
+    fields: [{ id: "to", label: "Convert to", type: "select", choice: true, options: [["docx", "Word", ".docx"], ["xlsx", "Excel", ".xlsx"], ["pdf", "PDF", ".pdf"], ["pptx", "PowerPoint", "from presentations"],
+               ["csv", "CSV", "a file per table"], ["txt", "Text", ".txt"], ["jpg", "Images", "JPG per page"], ["odf", "OpenDocument", ".odt / .ods / .odp"]] },
+             { id: "sheets", label: "PDF tables", type: "select", options: [["one", "All pages in one sheet"], ["page", "A sheet per page"]], showIf: o => o.to === "xlsx" || o.to === "csv" }],
+    run: (files, o, _st, ctx) => docs(files, o.to as Target, { perPage: o.sheets === "page" }, ctx) },
   { group: "Convert", id: "office", title: "Office → PDF", desc: "Word, Excel and PowerPoint files to PDF. Runs LibreOffice inside this tab (one-time ≈60 MB download).",
     accept: ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv", multiple: true, check: f => OFFICE_EXT.test(f.name), engine: "office",
     run: async (files, _o, _st, ctx) => {
