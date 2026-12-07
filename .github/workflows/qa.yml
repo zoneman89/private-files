@@ -9,7 +9,9 @@ on:
     inputs:
       url: { description: "Test a deployed site instead of a local build (empty = local build)", required: false, default: "" }
 permissions: { contents: read }
-concurrency: { group: qa-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: qa-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   qa:
     runs-on: ubuntu-latest
