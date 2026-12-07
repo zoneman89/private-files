@@ -14,6 +14,7 @@ export default defineConfig({
   fullyParallel: false,
   workers: process.env.CI ? 2 : 3,
   retries: 0,
+  maxFailures: process.env.CI ? 5 : 0,   // in CI, stop early and print the errors instead of running into the job timeout
   reporter: [["list"], ["html", { outputFolder: "qa/report", open: "never" }]],
   outputDir: "qa/results",
   use: {
