@@ -1,0 +1,9 @@
+node_modules/
+.claude/
+*.log
+*.pem
+!release-pub.pem
+.fly.env*
+dist/
+public/vendor/
+.backup/

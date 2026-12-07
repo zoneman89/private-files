@@ -1,0 +1,2 @@
+{ "name": "Private Files", "short_name": "Files", "start_url": "./", "display": "standalone",
+  "background_color": "#f6f7f9", "theme_color": "#e5383b", "icons": [{ "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }] }

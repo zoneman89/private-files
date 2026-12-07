@@ -1,0 +1,340 @@
+// PDF tools. Runs entirely inside this worker: input bytes in, output bytes out. No network.
+importScripts("../vendor/pdf-lib.min.js");
+const { PDFDocument, degrees, rgb, StandardFonts, PDFName, PDFNumber, PDFRawStream,
+  PDFTextField, PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup } = self.PDFLib;
+// the minified build mangles class names, so detect field types with instanceof
+const fieldType = fl => fl instanceof PDFTextField ? "text" : fl instanceof PDFCheckBox ? "checkbox" : fl instanceof PDFDropdown ? "dropdown"
+  : fl instanceof PDFOptionList ? "list" : fl instanceof PDFRadioGroup ? "radio" : "other";
+
+let qpdfFactory = null;
+function qpdfModule(logs = []) {
+  if (!qpdfFactory) { importScripts("../vendor/qpdf/qpdf.js"); qpdfFactory = self.Module; }
+  return qpdfFactory({ locateFile: () => "../vendor/qpdf/qpdf.wasm", noInitialRun: true, print: l => logs.push(l), printErr: l => logs.push(l) });
+}
+
+const base = name => name.replace(/\.[^.]+$/, "");
+// run qpdf on one file; returns { rc, data }
+async function runQpdf(input, args) {
+  const logs = [];
+  const q = await qpdfModule(logs);
+  q.FS.writeFile("/in.pdf", new Uint8Array(input));
+  let rc;
+  try { rc = q.callMain(args.map(a => a === "IN" ? "/in.pdf" : a === "OUT" ? "/out.pdf" : a)); }
+  catch (e) { rc = e?.status ?? 2; if (e?.status === undefined) logs.push(`exception: ${e?.message || e}`); }
+  let data = null;
+  try { data = q.FS.readFile("/out.pdf"); } catch {}
+  return { rc, data, logs };
+}
+const MM = 72 / 25.4;
+
+const load = f => PDFDocument.load(f.data, { ignoreEncryption: true });
+
+// "1-3, 5, 8-" -> zero-based page indexes (empty = all pages)
+function parsePages(spec, count) {
+  spec = String(spec || "").trim();
+  if (!spec || spec.toLowerCase() === "all") return [...Array(count).keys()];
+  const out = new Set();
+  for (const part of spec.split(",").map(s => s.trim()).filter(Boolean)) {
+    const m = /^(\d*)\s*-\s*(\d*)$/.exec(part);
+    let a, b;
+    if (m) { a = m[1] ? +m[1] : 1; b = m[2] ? +m[2] : count; }
+    else if (/^\d+$/.test(part)) a = b = +part;
+    else throw new Error(`Can't read page range "${part}"`);
+    if (a < 1 || b > count || a > b) throw new Error(`Pages ${part} are outside 1–${count}`);
+    for (let i = a; i <= b; i++) out.add(i - 1);
+  }
+  return [...out].sort((x, y) => x - y);
+}
+function parseGroups(spec, count) {
+  return String(spec).split(",").map(s => s.trim()).filter(Boolean).map(g => ({ label: g.replace(/\s+/g, ""), pages: parsePages(g, count) }));
+}
+const pdfOut = async (name, doc) => ({ name, type: "application/pdf", data: await doc.save({ useObjectStreams: true }) });
+
+const ops = {
+  async merge(files) {
+    if (files.length < 2) throw new Error("Add at least two PDFs to merge");
+    const out = await PDFDocument.create();
+    for (const f of files) {
+      const src = await load(f);
+      (await out.copyPages(src, src.getPageIndices())).forEach(p => out.addPage(p));
+    }
+    return [await pdfOut("merged.pdf", out)];
+  },
+
+  async split([f], { mode = "each", ranges = "" }) {
+    const src = await load(f);
+    const n = src.getPageCount();
+    const groups = mode === "each" ? [...Array(n).keys()].map(i => ({ label: String(i + 1), pages: [i] })) : parseGroups(ranges, n);
+    if (!groups.length) throw new Error("Enter page ranges, e.g. 1-3, 4-6");
+    const outs = [];
+    for (const g of groups) {
+      const doc = await PDFDocument.create();
+      (await doc.copyPages(src, g.pages)).forEach(p => doc.addPage(p));
+      outs.push(await pdfOut(`${base(f.name)}-p${g.label}.pdf`, doc));
+    }
+    return outs;
+  },
+
+  async rotate(files, { angle = 90, pages = "" }) {
+    const outs = [];
+    for (const f of files) {
+      const doc = await load(f);
+      for (const i of parsePages(pages, doc.getPageCount())) {
+        const p = doc.getPage(i);
+        p.setRotation(degrees((p.getRotation().angle + Number(angle)) % 360));
+      }
+      outs.push(await pdfOut(`${base(f.name)}-rotated.pdf`, doc));
+    }
+    return outs;
+  },
+
+  async remove([f], { pages = "" }) {
+    const doc = await load(f);
+    const n = doc.getPageCount();
+    if (!String(pages).trim()) throw new Error("Enter the pages to remove, e.g. 2, 5-7");
+    const del = parsePages(pages, n);
+    if (del.length >= n) throw new Error("That would remove every page");
+    del.reverse().forEach(i => doc.removePage(i));
+    return [await pdfOut(`${base(f.name)}-edited.pdf`, doc)];
+  },
+
+  // images arrive as PNG/JPEG (the page converts anything else first)
+  async images(files, { pageSize = "fit" }) {
+    const doc = await PDFDocument.create();
+    const A4 = [595.28, 841.89], margin = 24;
+    for (const f of files) {
+      const img = f.type === "image/png" ? await doc.embedPng(f.data) : await doc.embedJpg(f.data);
+      if (pageSize === "a4") {
+        const [W, H] = img.width > img.height ? [A4[1], A4[0]] : A4;
+        const s = Math.min((W - 2 * margin) / img.width, (H - 2 * margin) / img.height, 1);
+        const page = doc.addPage([W, H]);
+        page.drawImage(img, { x: (W - img.width * s) / 2, y: (H - img.height * s) / 2, width: img.width * s, height: img.height * s });
+      } else {
+        doc.addPage([img.width, img.height]).drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
+      }
+    }
+    return [await pdfOut(files.length === 1 ? `${base(files[0].name)}.pdf` : "images.pdf", doc)];
+  },
+
+  // lossless: rebuild object streams and recompress (does not downsample images)
+  async compress(files) {
+    const outs = [];
+    for (const f of files) {
+      const q = await qpdfModule(); // fresh instance per file: emscripten programs are single-run
+      q.FS.writeFile("/in.pdf", new Uint8Array(f.data));
+      let rc;
+      try { rc = q.callMain(["/in.pdf", "--object-streams=generate", "--compress-streams=y", "--recompress-flate", "--compression-level=9", "/out.pdf"]); }
+      catch (e) { rc = e?.status ?? 2; }
+      if (rc !== 0 && rc !== 3) throw new Error(`Couldn't compress ${f.name} (qpdf exit ${rc})`);
+      const data = q.FS.readFile("/out.pdf");
+      const smaller = data.byteLength < f.data.byteLength * 0.99; // ignore gains under 1%
+      outs.push({ name: `${base(f.name)}-compressed.pdf`, type: "application/pdf", data: smaller ? data : new Uint8Array(f.data),
+        note: smaller ? `${Math.round(100 - (100 * data.byteLength) / f.data.byteLength)}% smaller` : "already optimal (kept original)" });
+    }
+    return outs;
+  },
+
+
+  // text watermark rendered as PNG on the page (works for any language), centered and rotated on every page
+  async watermark(files, { png, opacity = 0.18, size = "0.6", angle = 45, pages = "" }) {
+    const outs = [];
+    for (const f of files) {
+      const doc = await load(f);
+      const img = await doc.embedPng(png);
+      const th = (Number(angle) * Math.PI) / 180;
+      for (const i of parsePages(pages, doc.getPageCount())) {
+        const p = doc.getPage(i);
+        const { width: W, height: H } = p.getSize();
+        const w = Math.hypot(W, H) * Number(size) * (Math.abs(Math.sin(th)) > 0.5 ? 0.8 : 1);
+        const h = (w * img.height) / img.width;
+        const cx = W / 2, cy = H / 2;
+        const x = cx - ((w / 2) * Math.cos(th) - (h / 2) * Math.sin(th));
+        const y = cy - ((w / 2) * Math.sin(th) + (h / 2) * Math.cos(th));
+        p.drawImage(img, { x, y, width: w, height: h, rotate: degrees(Number(angle)), opacity: Number(opacity) });
+      }
+      outs.push(await pdfOut(`${base(f.name)}-watermarked.pdf`, doc));
+    }
+    return outs;
+  },
+
+  async pageNumbers(files, { position = "bottom-center", format = "n", start = 1, size = 11, skipFirst = "no" }) {
+    const outs = [];
+    for (const f of files) {
+      const doc = await load(f);
+      const font = await doc.embedFont(StandardFonts.Helvetica);
+      const n = doc.getPageCount(), first = skipFirst === "yes" ? 1 : 0;
+      for (let i = first; i < n; i++) {
+        const p = doc.getPage(i);
+        const num = Number(start) + i - first, total = Number(start) + n - 1 - first;
+        const label = format === "n" ? `${num}` : format === "nofN" ? `${num} / ${total}` : `Page ${num} of ${total}`;
+        const fs = Number(size), tw = font.widthOfTextAtSize(label, fs);
+        const { width: W, height: H } = p.getSize();
+        const [v, h] = position.split("-"), m = 28;
+        const x = h === "left" ? m : h === "right" ? W - m - tw : (W - tw) / 2;
+        const y = v === "top" ? H - m - fs : m;
+        p.drawText(label, { x, y, size: fs, font, color: rgb(0.2, 0.2, 0.2) });
+      }
+      outs.push(await pdfOut(`${base(f.name)}-numbered.pdf`, doc));
+    }
+    return outs;
+  },
+
+  async crop(files, { top = 10, bottom = 10, left = 10, right = 10, pages = "" }) {
+    const outs = [];
+    for (const f of files) {
+      const doc = await load(f);
+      for (const i of parsePages(pages, doc.getPageCount())) {
+        const p = doc.getPage(i), b = p.getCropBox();
+        const [t, bo, l, r] = [top, bottom, left, right].map(v => Number(v) * MM);
+        if (l + r >= b.width || t + bo >= b.height) throw new Error(`Margins are larger than page ${i + 1}`);
+        p.setCropBox(b.x + l, b.y + bo, b.width - l - r, b.height - t - bo);
+      }
+      outs.push(await pdfOut(`${base(f.name)}-cropped.pdf`, doc));
+    }
+    return outs;
+  },
+
+  async protect(files, { password = "", ownerPassword = "", allowPrint = "full", allowCopy = "y" }) {
+    if (!password) throw new Error("Choose a password");
+    const outs = [];
+    for (const f of files) {
+      const { rc, data } = await runQpdf(f.data, ["IN", "--encrypt", password, ownerPassword || password + "-owner", "256",
+        `--print=${allowPrint}`, `--extract=${allowCopy}`, "--", "OUT"]);
+      if ((rc !== 0 && rc !== 3) || !data) throw new Error(`Couldn't protect ${f.name}`);
+      outs.push({ name: `${base(f.name)}-protected.pdf`, type: "application/pdf", data, note: "AES-256" });
+    }
+    return outs;
+  },
+
+  async unlock(files, { password = "" }) {
+    const outs = [];
+    for (const f of files) {
+      const { rc, data } = await runQpdf(f.data, ["--password=" + password, "--decrypt", "IN", "OUT"]);
+      if ((rc !== 0 && rc !== 3) || !data) throw new Error(password ? `Wrong password for ${f.name}` : `${f.name} needs its password`);
+      outs.push({ name: `${base(f.name)}-unlocked.pdf`, type: "application/pdf", data });
+    }
+    return outs;
+  },
+
+  // qpdf first; if it gives up, rebuild with pdf-lib, which parses objects one by one and ignores a broken xref table
+  async repair(files) {
+    const outs = [];
+    for (const f of files) {
+      const { rc, data } = await runQpdf(f.data, ["IN", "OUT"]);
+      if (data && (rc === 0 || rc === 3)) {
+        outs.push({ name: `${base(f.name)}-repaired.pdf`, type: "application/pdf", data, note: rc === 3 ? "problems found and fixed" : "no problems found" });
+        continue;
+      }
+      let doc;
+      try { doc = await PDFDocument.load(f.data, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false }); }
+      catch { throw new Error(`Couldn't recover ${f.name}: the file is too damaged`); }
+      if (!doc.getPageCount()) throw new Error(`Couldn't recover any pages from ${f.name}`);
+      outs.push({ name: `${base(f.name)}-repaired.pdf`, type: "application/pdf", data: await doc.save(),
+        note: `rebuilt · ${doc.getPageCount()} page${doc.getPageCount() > 1 ? "s" : ""} recovered` });
+    }
+    return outs;
+  },
+
+  // order: [{ page: 0-based index, rotate: degrees }]
+  async organize([f], { order }) {
+    if (!order?.length) throw new Error("No pages left");
+    const src = await load(f), out = await PDFDocument.create();
+    const copied = await out.copyPages(src, order.map(o => o.page));
+    copied.forEach((p, i) => {
+      if (order[i].rotate) p.setRotation(degrees((p.getRotation().angle + order[i].rotate) % 360));
+      out.addPage(p);
+    });
+    return [await pdfOut(`${base(f.name)}-organized.pdf`, out)];
+  },
+
+  // signature PNG placed at x,y (fractions from the top-left) with width w (fraction of page width)
+  async sign([f], { png, page = 0, x = 0.6, y = 0.85, w = 0.3 }) {
+    const doc = await load(f);
+    const img = await doc.embedPng(png);
+    const p = doc.getPage(Number(page));
+    const { width: W, height: H } = p.getSize();
+    const iw = W * Number(w), ih = (iw * img.height) / img.width;
+    p.drawImage(img, { x: W * Number(x) - iw / 2, y: H - H * Number(y) - ih / 2, width: iw, height: ih });
+    return [await pdfOut(`${base(f.name)}-signed.pdf`, doc)];
+  },
+
+  async formFields([f]) {
+    const doc = await load(f);
+    const fields = doc.getForm().getFields().map(fl => {
+      const type = fieldType(fl);
+      const o = { name: fl.getName(), type };
+      try {
+        if (type === "text") o.value = fl.getText() || "";
+        else if (type === "checkbox") o.value = fl.isChecked();
+        else if (type === "dropdown" || type === "list") { o.options = fl.getOptions(); o.value = fl.getSelected()[0] || ""; }
+        else if (type === "radio") { o.options = fl.getOptions(); o.value = fl.getSelected() || ""; }
+      } catch {}
+      return o;
+    });
+    return [{ name: "fields.json", type: "application/json", data: new TextEncoder().encode(JSON.stringify(fields)) }];
+  },
+
+  async fillForm([f], { values = {}, flatten = "no" }) {
+    const doc = await load(f), form = doc.getForm();
+    for (const [name, v] of Object.entries(values)) {
+      const fl = form.getFieldMaybe(name);
+      if (!fl) continue;
+      const type = fieldType(fl);
+      if (type === "text") fl.setText(String(v));
+      else if (type === "checkbox") v ? fl.check() : fl.uncheck();
+      else if (["dropdown", "list", "radio"].includes(type) && v) fl.select(String(v));
+    }
+    if (flatten === "yes") form.flatten();
+    return [await pdfOut(`${base(f.name)}-filled.pdf`, doc)];
+  },
+
+  // lossy: re-encode embedded JPEG photos smaller (text and vectors untouched)
+  async shrinkImages(files, { maxSide = 1600, quality = 0.7 }) {
+    const outs = [];
+    for (const f of files) {
+      const doc = await load(f);
+      let changed = 0, seen = 0;
+      for (const [ref, obj] of doc.context.enumerateIndirectObjects()) {
+        if (!(obj instanceof PDFRawStream)) continue;
+        const d = obj.dict;
+        if (d.get(PDFName.of("Subtype"))?.toString() !== "/Image") continue;
+        const filter = d.get(PDFName.of("Filter"))?.toString() || "";
+        const cs = d.get(PDFName.of("ColorSpace"))?.toString() || "";
+        if (!filter.includes("DCTDecode") || /CMYK|Separation|DeviceN/.test(cs)) continue;
+        seen++;
+        try {
+          const bmp = await createImageBitmap(new Blob([obj.contents], { type: "image/jpeg" }));
+          const s = Math.min(1, Number(maxSide) / Math.max(bmp.width, bmp.height));
+          const w = Math.max(1, Math.round(bmp.width * s)), h = Math.max(1, Math.round(bmp.height * s));
+          const c = new OffscreenCanvas(w, h); c.getContext("2d").drawImage(bmp, 0, 0, w, h); bmp.close();
+          const jpg = new Uint8Array(await (await c.convertToBlob({ type: "image/jpeg", quality: Number(quality) })).arrayBuffer());
+          if (jpg.byteLength >= obj.contents.byteLength) continue;
+          const nd = d.clone(doc.context);
+          nd.set(PDFName.of("Width"), PDFNumber.of(w)); nd.set(PDFName.of("Height"), PDFNumber.of(h));
+          nd.set(PDFName.of("ColorSpace"), PDFName.of("DeviceRGB")); nd.set(PDFName.of("BitsPerComponent"), PDFNumber.of(8));
+          nd.set(PDFName.of("Filter"), PDFName.of("DCTDecode")); nd.delete(PDFName.of("DecodeParms")); nd.delete(PDFName.of("Decode"));
+          nd.set(PDFName.of("Length"), PDFNumber.of(jpg.byteLength));
+          doc.context.assign(ref, PDFRawStream.of(nd, jpg));
+          changed++;
+        } catch {}
+      }
+      const data = await doc.save({ useObjectStreams: true });
+      const pct = Math.round(100 - (100 * data.byteLength) / f.data.byteLength);
+      outs.push({ name: `${base(f.name)}-smaller.pdf`, type: "application/pdf", data: pct > 0 ? data : new Uint8Array(f.data),
+        note: pct > 0 ? `${pct}% smaller · ${changed}/${seen} photos resized` : seen ? "photos already small (kept original)" : "no photos to shrink (kept original)" });
+    }
+    return outs;
+  },
+
+  async info([f]) { const d = await load(f); return [{ name: "info", type: "application/json", data: new TextEncoder().encode(JSON.stringify({ pages: d.getPageCount() })) }]; },
+
+  // load the WASM up front so nothing is fetched once the user adds files
+  async warm() { await qpdfModule(); return []; },
+};
+
+onmessage = async ({ data: { id, op, files = [], opts = {} } }) => {
+  try {
+    const out = await ops[op](files, opts);
+    postMessage({ id, ok: true, out }, out.map(o => o.data.buffer));
+  } catch (e) { postMessage({ id, ok: false, error: e?.message || String(e) }); }
+};

@@ -1,0 +1,18 @@
+# Every day, check that the live site serves exactly a signed release. A failed run = the site changed
+# without a signed release (compromise, or a deploy that skipped `npm run release`). GitHub emails the repo owners.
+name: verify-production
+on:
+  schedule: [{ cron: "17 6 * * *" }]
+  workflow_dispatch:
+  push: { branches: [main] }
+permissions: { contents: read }
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci && npm run vendor && npm run build
+      # the live site must be a signed release AND byte-identical to this public source
+      - run: node verify.mjs https://redaccess-files-2ff238.fly.dev/ --source dist
