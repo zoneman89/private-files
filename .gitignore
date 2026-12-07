@@ -1,5 +1,6 @@
 node_modules/
-.claude/
+.claude/*
+!.claude/agents/
 *.log
 *.pem
 !release-pub.pem
@@ -7,3 +8,5 @@ node_modules/
 dist/
 public/vendor/
 .backup/
+qa/report/
+qa/results/

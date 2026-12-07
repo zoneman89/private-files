@@ -1,0 +1,29 @@
+// QA suite: every tool, its options and real use cases, in a real browser, against the production build and headers.
+//   npm run qa            (builds first: npm run build && npm run qa)
+//   npm run qa -- -g "PDF → Excel"     one area
+//   npm run qa:report     open the HTML report
+//   QA_URL=https://… npm run qa        against a deployed site instead of a local build
+import { defineConfig } from "@playwright/test";
+
+const url = process.env.QA_URL || "http://127.0.0.1:5174";
+
+export default defineConfig({
+  testDir: "qa/tests",
+  timeout: 180_000,
+  expect: { timeout: 15_000 },
+  fullyParallel: false,
+  workers: process.env.CI ? 2 : 3,
+  retries: 0,
+  reporter: [["list"], ["html", { outputFolder: "qa/report", open: "never" }]],
+  outputDir: "qa/results",
+  use: {
+    baseURL: url,
+    // full Chromium (not the headless shell): WebCodecs, MediaRecorder and service workers behave like in Chrome
+    channel: "chromium",
+    acceptDownloads: true,
+    trace: "retain-on-failure",
+    screenshot: "only-on-failure",
+  },
+  // the same server and security headers as production
+  webServer: process.env.QA_URL ? undefined : { command: "PORT=5174 node serve.mjs", url: "http://127.0.0.1:5174/healthz", reuseExistingServer: !process.env.CI, timeout: 30_000 },
+});

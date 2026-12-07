@@ -1,6 +1,6 @@
 // PDF tools. Runs entirely inside this worker: input bytes in, output bytes out. No network.
 importScripts("../vendor/pdf-lib.min.js");
-const { PDFDocument, degrees, rgb, StandardFonts, PDFName, PDFNumber, PDFRawStream,
+const { PDFDocument, degrees, rgb, StandardFonts, PDFName, PDFNumber, PDFRawStream, PDFHexString, TextAlignment,
   PDFTextField, PDFCheckBox, PDFDropdown, PDFOptionList, PDFRadioGroup } = self.PDFLib;
 // the minified build mangles class names, so detect field types with instanceof
 const fieldType = fl => fl instanceof PDFTextField ? "text" : fl instanceof PDFCheckBox ? "checkbox" : fl instanceof PDFDropdown ? "dropdown"
@@ -47,6 +47,34 @@ function parsePages(spec, count) {
 }
 function parseGroups(spec, count) {
   return String(spec).split(",").map(s => s.trim()).filter(Boolean).map(g => ({ label: g.replace(/\s+/g, ""), pages: parsePages(g, count) }));
+}
+// Noto Sans Hebrew (OFL): Hebrew, Latin and digits, 48 KB, loaded only when a form gets non-Western text
+async function unicodeFont(doc) {
+  if (!self.fontkit) importScripts("../vendor/fontkit.umd.min.js");
+  doc.registerFontkit(self.fontkit);
+  const bytes = await (await fetch("../vendor/fonts/NotoSansHebrew-Regular.ttf")).arrayBuffer();
+  const font = await doc.embedFont(bytes, { subset: true });
+  // fontkit flips a whole string to right-to-left when its first letter is Hebrew, which mangles mixed text;
+  // we hand it the finished visual order (visualOrder below), so it must lay glyphs out left to right as given
+  const fk = font.embedder?.font;
+  if (fk?.layout) { const layout = fk.layout.bind(fk); fk.layout = (str, features) => layout(str, features, undefined, undefined, "ltr"); }
+  return font;
+}
+// Right-to-left text as it looks on screen, written left to right (the order a PDF draws glyphs in).
+// Runs of Hebrew are reversed letter by letter; Latin words and numbers ("Tel Aviv", "12.5") stay as they are;
+// the runs themselves go in reverse order, and brackets are mirrored. Enough for names, addresses and short answers.
+function visualOrder(s) {
+  if (!/[\u0590-\u05FF]/.test(s)) return s;
+  const mirror = { "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{", "<": ">", ">": "<" };
+  const runs = [];
+  for (const t of s.match(/[\u0590-\u05FF]+|[A-Za-z0-9]+|[^\u0590-\u05FFA-Za-z0-9]+/g) || []) {
+    const kind = /[\u0590-\u05FF]/.test(t) ? "rtl" : /[A-Za-z0-9]/.test(t) ? "ltr" : "neutral";
+    const a = runs[runs.length - 1], b = runs[runs.length - 2];
+    // "Tel" + " " + "Aviv", "12" + "." + "5": a neutral between two Latin pieces belongs to them
+    if (kind === "ltr" && a?.kind === "neutral" && b?.kind === "ltr") { b.text += a.text + t; runs.pop(); continue; }
+    runs.push({ kind, text: t });
+  }
+  return runs.reverse().map(r => r.kind === "ltr" ? r.text : [...r.text].reverse().map(c => mirror[c] ?? c).join("")).join("");
 }
 const pdfOut = async (name, doc) => ({ name, type: "application/pdf", data: await doc.save({ useObjectStreams: true }) });
 
@@ -276,11 +304,21 @@ const ops = {
 
   async fillForm([f], { values = {}, flatten = "no" }) {
     const doc = await load(f), form = doc.getForm();
+    if (!form.getFields().length) throw new Error("This PDF has no form fields to fill.");
+    // the standard PDF fonts only cover Western letters: Hebrew (and other scripts) need an embedded font
+    const font = Object.values(values).some(v => typeof v === "string" && /[^\x00-\xFF]/.test(v)) ? await unicodeFont(doc) : null;
     for (const [name, v] of Object.entries(values)) {
       const fl = form.getFieldMaybe(name);
       if (!fl) continue;
       const type = fieldType(fl);
-      if (type === "text") fl.setText(String(v));
+      if (type === "text" && font && /[^\x00-\xFF]/.test(String(v))) {
+        // the appearance is drawn left to right, so it gets the visual order; the field keeps the real text
+        fl.setText(visualOrder(String(v)));
+        if (/[\u0590-\u05FF]/.test(String(v))) fl.setAlignment(TextAlignment.Right);
+        fl.updateAppearances(font);
+        fl.acroField.setValue(PDFHexString.fromText(String(v)));
+      }
+      else if (type === "text") fl.setText(String(v));
       else if (type === "checkbox") v ? fl.check() : fl.uncheck();
       else if (["dropdown", "list", "radio"].includes(type) && v) fl.select(String(v));
     }

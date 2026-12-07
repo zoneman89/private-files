@@ -1,5 +1,5 @@
 // Private Files — UI. All processing happens in this tab (workers + WASM). Nothing is uploaded.
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowDown, ArrowUp, CloudOff, Download, FileArchive, Lock, Play, Search, ShieldCheck, Sparkles, Trash2, Upload, X } from "lucide-react";
 import { Banner, BannerAction, BannerClose, BannerIcon, BannerTitle } from "@/components/kibo-ui/banner";
 import { Comparison, ComparisonHandle, ComparisonItem } from "@/components/kibo-ui/comparison";
@@ -35,6 +35,10 @@ const DROP_ACCEPT: Record<string, Record<string, string[]> | undefined> = {
 type Status = { msg: string; kind: "info" | "error" | "done"; pct?: number };
 type EngineState = { state: "loading" | "ready" | "error"; msg: string; pct?: number };
 
+// ".pdf,application/pdf,image/*" -> ".pdf, images"
+const acceptLabel = (accept: string) => [...new Set(accept.split(",").map(a => a.trim()).filter(a => a.startsWith(".") || a.endsWith("/*"))
+  .map(a => (a === "image/*" ? "images" : a === "video/*" ? "videos" : a)))].join(", ");
+
 export default function App() {
   const [theme, setTheme] = useTheme();
   const [tool, setToolState] = useState<Tool>(TOOLS[0]);
@@ -49,6 +53,8 @@ export default function App() {
   const [update, setUpdate] = useState(false);
   const [online, setOnline] = useState(navigator.onLine);
   const [engine, setEngine] = useState<EngineState | null>(null);
+  // one privacy badge, placed for the screen size (two copies would duplicate its element ids)
+  const wide = useSyncExternalStore(f => { const m = matchMedia("(min-width: 768px)"); m.addEventListener("change", f); return () => m.removeEventListener("change", f); }, () => matchMedia("(min-width: 768px)").matches);
 
   // heavy engines start downloading as soon as their tool is chosen (before any file is added), once
   useEffect(() => {
@@ -84,6 +90,7 @@ export default function App() {
 
   const run = useCallback(async () => {
     const { tool: t, files: fs, opts: o, panel: st } = S.current;
+    if (!fs.length) { setStatus({ msg: "Add a file first.", kind: "error" }); return; }
     setRunning(true);
     const t0 = performance.now();
     setStatus({ msg: "Working… (on this computer)", kind: "info" });
@@ -172,10 +179,10 @@ export default function App() {
           <Button variant="outline" aria-label="Find a tool" className="ml-auto h-8 w-9 justify-center gap-2 text-muted-foreground sm:w-64 sm:justify-start" onClick={() => setCmdOpen(true)}>
             <Search className="size-3.5" /><span className="hidden text-xs sm:inline">Find a tool…</span><Kbd className="ml-auto hidden sm:inline-flex">⌘K</Kbd>
           </Button>
-          <div className="hidden md:block"><PrivacySheet /></div>
+          {wide && <PrivacySheet />}
           <ThemeSwitcher value={theme} onChange={setTheme} />
         </div>
-        <div className="border-t px-4 py-2 md:hidden"><PrivacySheet /></div>
+        {!wide && <div className="border-t px-4 py-2"><PrivacySheet /></div>}
       </header>
 
       <div className="mx-auto grid max-w-7xl grid-cols-[minmax(0,1fr)] gap-6 px-4 py-6 sm:px-6 lg:grid-cols-[15rem_minmax(0,1fr)]">
@@ -222,7 +229,7 @@ export default function App() {
               )}
 
               <Dropzone key={tool.id} accept={DROP_ACCEPT[tool.accept]} maxFiles={tool.multiple ? 0 : 1} multiple={tool.multiple}
-                onDrop={fs => addFiles(fs)} onError={e => setStatus({ msg: e.message, kind: "error" })}
+                onDrop={fs => addFiles(fs)} onError={() => setStatus({ msg: `Not a file "${tool.title}" can use. It takes: ${acceptLabel(tool.accept)}.`, kind: "error" })}
                 className="group min-h-40 rounded-2xl border-2 border-dashed bg-muted/20 transition-colors hover:border-primary/40 hover:bg-muted/40">
                 <div className="flex flex-col items-center gap-3">
                   <div className="grid size-12 place-items-center rounded-full bg-background shadow-sm ring-1 ring-border transition-transform group-hover:-translate-y-0.5"><Upload className="size-5" /></div>
@@ -266,7 +273,7 @@ export default function App() {
                 </Button>
                 <Button variant="ghost" onClick={clearAll}><Trash2 /> Clear everything</Button>
                 {running && status.pct !== undefined && <Progress value={status.pct} className="h-1.5 w-40" />}
-                <span id="status" role="status" className={cn("text-sm", status.kind === "error" ? "text-destructive" : status.kind === "done" ? "text-emerald-600" : "text-muted-foreground")}>{status.msg}</span>
+                <span id="status" role="status" data-kind={status.kind} className={cn("text-sm", status.kind === "error" ? "text-destructive" : status.kind === "done" ? "text-emerald-600" : "text-muted-foreground")}>{status.msg}</span>
               </div>
             </CardContent>
           </Card>

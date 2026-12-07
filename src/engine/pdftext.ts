@@ -130,7 +130,23 @@ const trimCols = (rows: Cell[][]) => {
   return rows.map(r => r.filter((_, i) => used[i]));
 };
 
+// a table row cut by a page break: its last words open the next page ("תשלום כרטיס" | page break | "אשראי").
+// Move such a line back to the end of the previous page, so it joins its row there.
+export function joinPageBreaks(pages: Line[][]): Line[][] {
+  const out = pages.map(p => [...p]);
+  for (let i = 1; i < out.length; i++) {
+    const prev = out[i - 1], [first, second] = out[i], last = prev[prev.length - 1];
+    if (!first || !second || !last || last.cells.length < 2 || second.cells.length < 2 || first.cells.length >= 2) continue;
+    const t = first.cells[0].text;
+    if (typeof toNumber(t) !== "string" || /page|עמוד|דף\s*\d/i.test(t)) continue;           // numbers and page headers are not row text
+    out[i - 1] = [...prev, { ...first, y: last.y + last.h }];
+    out[i] = out[i].slice(1);
+  }
+  return out;
+}
+
 export function pdfSheets(pages: Line[][], perPage: boolean, base: string): Sheet[] {
+  pages = joinPageBreaks(pages);
   const rtl = pages.flat().filter(l => l.rtl).length > pages.flat().length / 2;
   if (perPage) return pages.map((p, i) => ({ name: `${pages.length > 1 ? "Page " + (i + 1) : base}`, rows: trimCols(columns(p)), rtl }));
   // one sheet: columns are aligned per page (layouts can shift between pages), then stacked
@@ -140,6 +156,7 @@ export function pdfSheets(pages: Line[][], perPage: boolean, base: string): Shee
 
 // lines -> Word blocks: paragraphs (joined lines), headings (bigger text), tables (3+ lines in a row with 2+ cells)
 export function pdfBlocks(pages: Line[][]): Block[] {
+  pages = joinPageBreaks(pages);
   const blocks: Block[] = [];
   const sizes = pages.flat().map(l => l.h).sort((a, b) => a - b);
   const body = sizes[Math.floor(sizes.length / 2)] || 10;

@@ -10,6 +10,9 @@ cp node_modules/@neslinesli93/qpdf-wasm/dist/qpdf.js node_modules/@neslinesli93/
 cp node_modules/heic-to/dist/csp/heic-to.min.js public/vendor/heic/heic-to.js
 # mediabunny helper workers as a file of ours (the CSP blocks blob: workers)
 cp node_modules/mediabunny/dist/bundles/mediabunny.worker.js public/vendor/
+# Hebrew in PDF forms: fontkit (font embedding for pdf-lib) + Noto Sans Hebrew (OFL)
+cp node_modules/@pdf-lib/fontkit/dist/fontkit.umd.min.js public/vendor/
+mkdir -p public/vendor/fonts && cp node_modules/@expo-google-fonts/noto-sans-hebrew/400Regular/NotoSansHebrew_400Regular.ttf public/vendor/fonts/NotoSansHebrew-Regular.ttf
 echo "vendor ready"
 # pdf.js (render pages: PDF->JPG, thumbnails, previews)
 rm -rf public/vendor/pdfjs && mkdir -p public/vendor/pdfjs

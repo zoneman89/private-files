@@ -25,6 +25,11 @@ OCR (~5 MB) and Office (~57 MB compressed, ~250 MB in memory) are not part of th
 
 **One CSP exception:** LibreOffice's WASM glue builds functions at runtime (`new Function`), so the Office worker scripts alone are served with `'unsafe-eval'` (matched by path in `headers.mjs`, signed in `release.json` as `workerHeaders`, checked by `verify.mjs`). The page itself and every other worker keep the strict policy, and `connect-src 'self'` applies everywhere.
 
+## QA
+- `npm run build && npm run qa`: 119 browser tests (Playwright) of every tool, option and use case against the production server and headers, about a minute. Each test checks the output itself (pages, text, table cells, image size, video length), and fails on any console error or on a network request after a file was added. `npm run qa:report` opens the report.
+- Runs on every push in GitHub Actions (`.github/workflows/qa.yml`); a manual run can target a deployed URL.
+- **QA explorer agent** (`.claude/agents/qa-explorer.md`): in Claude Code, ask "run QA" or "find bugs". It runs the suite, explores use cases from `qa/USE-CASES.md` and new ones it invents, and turns each confirmed bug into a failing test in `qa/tests/regression.spec.ts` plus an entry in `qa/FINDINGS.md`.
+
 ## Why files can't leave
 1. **CSP** (`serve.mjs`): `connect-src 'self'`, no third-party scripts, no inline code.
 2. **Offline-first service worker** (`sw.js`): after the first visit every asset is served from the local cache; the app works with Wi‑Fi off.
@@ -53,7 +58,7 @@ Points 1–3 are promises from whoever serves the code. To make "nothing leaves"
 - Or self-host this folder on your own servers at a pinned, reviewed version.
 
 ## Libraries (all served from `vendor/`)
-UI: React, shadcn/ui, Kibo UI, Radix, Tailwind CSS, dnd-kit, Motion (all MIT) · Processing: pdf-lib (MIT) · pdf.js (Apache-2.0) · qpdf-wasm (ISC, qpdf Apache-2.0) · libarchive.js (MIT, libarchive BSD) · fflate (MIT) · heic-to (LGPL-3.0, loaded as a separate unmodified file) · tesseract.js + Tesseract models (Apache-2.0) · mediabunny (MPL-2.0) · LibreOffice WASM via @matbee/libreoffice-converter (MPL-2.0)
+UI: React, shadcn/ui, Kibo UI, Radix, Tailwind CSS, dnd-kit, Motion (all MIT) · Processing: pdf-lib (MIT) · pdf.js (Apache-2.0) · qpdf-wasm (ISC, qpdf Apache-2.0) · libarchive.js (MIT, libarchive BSD) · fflate (MIT) · heic-to (LGPL-3.0, loaded as a separate unmodified file) · @pdf-lib/fontkit (MIT) + Noto Sans Hebrew (OFL-1.1, for Hebrew in PDF forms) · tesseract.js + Tesseract models (Apache-2.0) · mediabunny (MPL-2.0) · LibreOffice WASM via @matbee/libreoffice-converter (MPL-2.0)
 
 ## Not yet
 Linux emulator (v86) for rare formats. HEIC conversion is wired but not yet tested with a real iPhone photo. In the OCR PDF, Hebrew is stored in visual order (a Tesseract limitation), so searching Hebrew inside the PDF may not work in every viewer; the `.txt` output is correct.
