@@ -54,8 +54,9 @@ export class App {
       r.addFiles(payload.map(f => new File([bytes(f.b64)], f.name, { type: f.type })));
       await until(() => r.files().length !== before || !payload.length, "files added").catch(() => {});   // rejected files never arrive
       await tick(100);
-      if (panel) {
+      if (panel || r.TOOLS.find((t: any) => t.id === tool)?.panel) {
         for (let i = 0; i < 60 && !r.panelReady(); i++) await tick(250);
+        if (!panel) panel = [];
         const hook = r.panel().test;
         for (const [m, ...args] of panel) { if (m.startsWith("=")) hook[m.slice(1)] = args[0]; else await hook[m](...args); }
         await tick(250);
@@ -115,6 +116,8 @@ export class App {
       const rec = new MediaRecorder(new MediaStream(tracks), { mimeType: audio ? "video/webm;codecs=vp9,opus" : "video/webm;codecs=vp9" });
       const parts: Blob[] = []; rec.ondataavailable = e => parts.push(e.data);
       let n = 0; const iv = setInterval(() => { g.fillStyle = `hsl(${n * 7},70%,50%)`; g.fillRect(0, 0, w, h); g.fillStyle = "#fff"; g.font = `${h / 6}px sans-serif`; g.fillText("frame " + n++, w / 10, h / 2); }, 33);
+      // the audio clock may start late (no user gesture): wait until it runs, or the clip's sound is shorter than its picture
+      if (ac) { await ac.resume(); for (let i = 0; i < 40 && ac.currentTime < 0.05; i++) await new Promise(r => setTimeout(r, 25)); }
       rec.start(); await new Promise(r => setTimeout(r, seconds * 1000)); rec.stop(); await new Promise(r => (rec.onstop = r)); clearInterval(iv); ac?.close();
       const u8 = new Uint8Array(await new Blob(parts).arrayBuffer()); let s = ""; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode(...u8.subarray(i, i + 0x8000));
       return btoa(s);

@@ -223,7 +223,15 @@ export const TOOLS: Tool[] = [
   { group: "Video & audio", id: "vcompress", title: "Compress video", desc: "Make videos smaller for email, WhatsApp or upload. Uses your computer's video encoder.", ...VIDEO, multiple: true, engine: "video",
     fields: [{ id: "quality", label: "Size", type: "select", choice: true, options: [["medium", "Balanced", "Good quality"], ["low", "Smaller"], ["very-low", "Smallest"]] },
              { id: "maxHeight", label: "Max resolution", type: "select", options: [["720", "720p"], ["1080", "1080p"], ["480", "480p"], ["0", "Keep original"]] }],
-    run: (files, o, _st, ctx) => media(files, { container: "mp4", quality: o.quality as MediaJob["quality"], maxHeight: Number(o.maxHeight) || undefined }, ctx) },
+    run: async (files, o, _st, ctx) => {
+      const outs = await media(files, { container: "mp4", quality: o.quality as MediaJob["quality"], maxHeight: Number(o.maxHeight) || undefined }, ctx);
+      // a video that is already well compressed can come out bigger: then the original is the smaller file, keep it
+      return Promise.all(outs.map(async (out, i) => {
+        const f = files[i];
+        if (!f || out.data.length < f.size || !/mp4$/i.test(f.name)) return out;
+        return { ...out, data: new Uint8Array(await f.arrayBuffer()), note: "Already small: kept the original" };
+      }));
+    } },
   { group: "Video & audio", id: "vconvert", title: "Convert video", desc: "MOV, MKV, WebM, MP4 → MP4 or WebM.", ...VIDEO, multiple: true, engine: "video",
     fields: [{ id: "container", label: "Convert to", type: "select", choice: true, options: [["mp4", "MP4", "Plays everywhere"], ["webm", "WebM", "For the web"]] }],
     run: (files, o, _st, ctx) => media(files, { container: o.container as "mp4" | "webm", quality: "high" }, ctx) },

@@ -12,7 +12,12 @@ test.describe("Video & audio", () => {
       const m = await app.media(o);
       expect(m.height).toBe(h);
       expect(m.duration).toBeGreaterThan(3);
-      if (quality !== "medium") expect(o.data.length).toBeLessThan(clip.data.length);
+      // smaller settings give smaller files than "Balanced" at the same resolution (comparing with the source is not
+      // fair: a CI browser records the test clip at a very low bitrate already)
+      if (quality !== "medium") {
+        const [m] = await app.ok("vcompress", [clip], { quality: "medium", maxHeight });
+        expect(o.data.length).toBeLessThan(m.data.length);
+      }
     });
   }
   for (const container of ["mp4", "webm"]) {
@@ -56,4 +61,10 @@ test("vertical phone video stays vertical when compressed to 720p (explore 2026-
   const [o] = await app.ok("vcompress", [v], { quality: "medium", maxHeight: "720" });
   const m = await app.media(o);
   expect(m.height, `${m.width}×${m.height}`).toBeGreaterThan(m.width);
+});
+
+test("compressing an MP4 that is already small keeps the original instead of a bigger file", async ({ app }) => {
+  const [small] = await app.ok("vcompress", [clip], { quality: "very-low", maxHeight: "480" });
+  const [o] = await app.ok("vcompress", [{ name: "small.mp4", type: "video/mp4", data: small.data }], { quality: "medium", maxHeight: "1080" });
+  expect(o.data.length).toBeLessThanOrEqual(small.data.length);
 });
