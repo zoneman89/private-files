@@ -3,6 +3,7 @@
 Private file tools (PDF, images, archives, Office, OCR, video) that run **inside the browser tab**. The server only serves app code; files are never uploaded.
 
 - Live: https://redaccess-files-2ff238.fly.dev/
+- Source: https://github.com/zoneman89/private-files
 - Build: `npm ci && npm run vendor && npm run build` (React + Vite + Tailwind, shadcn/ui and Kibo UI components) → `dist/`
 - Run locally: `npm start` serves `dist/` with the production security headers → http://127.0.0.1:5173 (`npm run dev` for hot reload, without the headers)
 - Update libraries: `npm i && npm run vendor`
