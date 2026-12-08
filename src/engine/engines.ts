@@ -14,25 +14,53 @@ export const ENGINE_INFO: Record<EngineId, { name: string; size: string }> = {
 // ---------- Office → PDF (LibreOffice compiled to WebAssembly, runs in its own worker)
 let office: Promise<any> | null = null;
 let officeProgress: EngineProgress = () => {};   // whoever is waiting right now: the engine card while loading, then each conversion
-export function loadOffice(progress: EngineProgress = () => {}) {
-  if (!office) officeProgress = progress;
-  return (office ??= (async () => {
-    const { WorkerBrowserConverter, createWasmPaths } = await import("@matbee/libreoffice-converter/browser");
-    const conv = new WorkerBrowserConverter({
+// Starting the engine: if it reports nothing for 90 s it is stuck, so it is started once more before giving up.
+async function startOffice() {
+  const { WorkerBrowserConverter, createWasmPaths } = await import("@matbee/libreoffice-converter/browser");
+  for (let attempt = 1; ; attempt++) {
+    let last = Date.now();
+    const conv: any = new WorkerBrowserConverter({
       ...createWasmPaths(at(`${__OFFICE_DIR__}/`)),
       browserWorkerJs: at(`${__OFFICE_DIR__}/browser.worker.global.js`),
-      onProgress: (p: any) => officeProgress(p?.message || "Loading Office engine…", typeof p?.percent === "number" ? p.percent : undefined),
+      onProgress: (p: any) => { last = Date.now(); officeProgress(p?.message || "Loading Office engine…", typeof p?.percent === "number" ? p.percent : undefined); },
     });
-    await conv.initialize();
-    return conv;
-  })().catch(e => { office = null; throw e; }));
+    let iv: ReturnType<typeof setInterval> | undefined;
+    const stuck = new Promise<"stuck">(res => { iv = setInterval(() => Date.now() - last > 90_000 && res("stuck"), 1000); });
+    try {
+      if (await Promise.race([conv.initialize().then(() => "ok"), stuck]) === "ok") return conv;
+    } finally { clearInterval(iv); }
+    try { conv.worker?.terminate(); } catch {}
+    if (attempt >= 2) throw new Error("The Office engine did not start. Close other tabs and try again.");
+    officeProgress("The Office engine got stuck while starting; trying again…");
+  }
 }
+export function loadOffice(progress: EngineProgress = () => {}) {
+  if (!office) officeProgress = progress;
+  return (office ??= startOffice().catch(e => { office = null; throw e; }));
+}
+// LibreOffice sometimes stops responding right after opening a file (seen on slow machines). A conversion that takes
+// far longer than its size explains is treated as stuck: the engine is thrown away, started again, and the file is
+// tried once more with more time. A second hang ends with a clear message instead of "Working…" forever.
+function killOffice() {
+  const p = office; office = null;
+  p?.then(c => { try { c.worker?.terminate(); } catch {} if (c) { c.worker = null; c.initialized = false; } }, () => {});
+}
+const officeLimit = (bytes: number, attempt: number) => (60_000 + 30_000 * bytes / 1e6) * attempt;
 export async function officeConvert(f: File, outputFormat: string, progress: EngineProgress): Promise<Output> {
-  const conv = await loadOffice(progress);
-  officeProgress = progress;
-  progress(`Converting ${f.name}…`);
-  const r = await conv.convert(new Uint8Array(await f.arrayBuffer()), { outputFormat }, f.name);
-  return { name: f.name.replace(/\.[^.]+$/, "") + "." + outputFormat, type: r.mimeType || "application/pdf", data: new Uint8Array(r.data) };
+  const input = new Uint8Array(await f.arrayBuffer());
+  for (let attempt = 1; ; attempt++) {
+    const conv = await loadOffice(progress);
+    officeProgress = progress;
+    progress(attempt === 1 ? `Converting ${f.name}…` : `The Office engine got stuck; restarted it, trying ${f.name} again…`);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const stuck = new Promise<"stuck">(res => { timer = setTimeout(() => res("stuck"), officeLimit(input.length, attempt)); });
+    try {
+      const r = await Promise.race([conv.convert(input.slice(), { outputFormat }, f.name), stuck]);
+      if (r !== "stuck") return { name: f.name.replace(/\.[^.]+$/, "") + "." + outputFormat, type: r.mimeType || "application/pdf", data: new Uint8Array(r.data) };
+    } finally { clearTimeout(timer); }
+    killOffice();
+    if (attempt >= 2) throw new Error(`The Office engine stopped responding while converting ${f.name}. Close other tabs and try again, or try a smaller file.`);
+  }
 }
 
 // ---------- OCR (tesseract.js; its worker, cores and language models are self-hosted)

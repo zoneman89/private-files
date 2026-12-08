@@ -9,7 +9,7 @@ const url = process.env.QA_URL || "http://127.0.0.1:5174";
 
 export default defineConfig({
   testDir: "qa/tests",
-  timeout: 180_000,
+  timeout: process.env.CI ? 360_000 : 180_000,   // CI runners can be slow enough for the Office engine to need its restart
   expect: { timeout: 15_000 },
   fullyParallel: false,
   workers: process.env.CI ? 2 : 3,
