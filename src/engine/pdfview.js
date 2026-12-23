@@ -18,7 +18,9 @@ export async function openPdf(data, password) {
     wasmUrl: at("vendor/pdfjs/wasm/"), standardFontDataUrl: at("vendor/pdfjs/standard_fonts/"),
     cMapUrl: at("vendor/pdfjs/cmaps/"), cMapPacked: true, iccUrl: at("vendor/pdfjs/iccs/"),
   });
-  const doc = await task.promise;
+  const doc = await task.promise.catch(e => {
+    throw e?.name === "PasswordException" ? new Error("This PDF is password-protected. Open it with “Unlock PDF” first.") : e;
+  });
   doc.close = () => task.destroy(); // free the document and its worker memory
   return doc;
 }

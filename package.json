@@ -19,6 +19,8 @@
     "@dnd-kit/core": "^6.3.1",
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
+    "@expo-google-fonts/noto-sans": "0.4.2",
+    "@expo-google-fonts/noto-sans-arabic": "0.4.3",
     "@expo-google-fonts/noto-sans-hebrew": "^0.4.1",
     "@fontsource-variable/geist": "^5.3.1",
     "@matbee/libreoffice-converter": "^2.7.2",

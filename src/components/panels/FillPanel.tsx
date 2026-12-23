@@ -8,7 +8,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { call, toPayload } from "@/engine/rpc";
 import type { PanelProps } from "./types";
 
-type FormField = { name: string; type: string; value?: string | boolean; options?: string[] };
+type FormField = { name: string; type: string; value?: string | boolean; options?: string[]; max?: number };
 const NONE = "__none__";
 
 export function FillPanel({ files: [f], onReady }: PanelProps) {
@@ -56,7 +56,7 @@ export function FillPanel({ files: [f], onReady }: PanelProps) {
         ) : (
           <div key={fl.name} className="grid gap-2">
             <Label htmlFor={`ff-${fl.name}`}>{fl.name}</Label>
-            <Input id={`ff-${fl.name}`} value={values[fl.name] as string} onChange={e => set(fl.name, e.target.value)} />
+            <Input id={`ff-${fl.name}`} maxLength={fl.max} value={values[fl.name] as string} onChange={e => set(fl.name, e.target.value)} />
           </div>
         ))}
       </div>

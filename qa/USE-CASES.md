@@ -16,7 +16,7 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Fill a form that has radio buttons and multi-line text fields (pdf; regression: auto-size multi-line, Hebrew line order)
 - [x] Sign with a typed (not drawn) signature in Hebrew (ui)
 - [x] Merge 30 files at once (pdf)
-- [ ] Merge a 200-page PDF
+- [x] Merge a 200-page PDF (pdf)
 - [x] A PDF with an owner password only (opens without a password, but is restricted) (pdf: unlock, PDF → JPG; regression: every other tool)
 - [x] Rotate only pages 2 and 4 of a document (pdf)
 - [x] Crop margins bigger than the page are refused (pdf)
@@ -24,6 +24,12 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Add a note in Hebrew + English to an invoice, where clicked, also on turned pages (edit)
 - [x] Redact an account number: it is gone from the file, not only covered (edit)
 - [x] Highlight, white-out, add a logo and a line (edit)
+- [x] Sign, number, watermark or crop a scan whose pages are turned or cropped (regression)
+- [x] Remove a page with private content before sending: it is gone from the file (regression)
+- [x] Type Russian or Arabic on a PDF (regression)
+- [x] A form with a Hebrew dropdown; an answer longer than the field allows (regression)
+- [x] Passwords in Hebrew, with spaces and quotes (pdf); starting with - or @ (regression)
+- [x] Open a password-protected PDF in the wrong tool: same clear message (regression)
 - [ ] Fix a typo: white-out a word and type the right one on top, matching the font size
 
 ## Converting
@@ -37,10 +43,12 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [ ] An invoice PDF with a table that has merged header cells → Excel
 - [ ] A 3-column newsletter PDF → Word (columns must not become a table)
 - [x] An English bank statement with negative numbers in brackets "(1,200.00)" → Excel numbers (documents)
-- [ ] A .doc (old Word) and an .rtf → PDF
+- [ ] A .doc (old Word) → PDF
+- [x] An .rtf → Word, a Hebrew .txt → PDF (documents)
+- [x] A CSV of clients (Hebrew) → Excel and PDF (regression)
 - [x] An Excel file with 3 sheets → Word: every sheet's data (documents; sheet names not checked)
-- [ ] A real iPhone HEIC photo → PDF and → JPG
-- [ ] A PDF where text is rotated (landscape page) → Excel
+- [x] A HEIC photo → PDF and → JPG (regression; fixture made with macOS `sips`, not by a phone)
+- [x] A PDF where text is rotated (landscape page) → Excel (documents: as CSV)
 - [ ] An owner-restricted PDF → PDF → Word / Excel (returned "Done"; content not checked)
 
 ## Scans and OCR
@@ -55,7 +63,8 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Convert to JPG/PNG/WebP, resize keeping the ratio, a batch of 6 (images-archives)
 - [x] Shrink a big photo for email at every quality (images-archives)
 - [x] A PNG with transparency → JPG (background must be white, not black) (images-archives)
-- [ ] A 50-megapixel photo (memory)
+- [x] A 50-megapixel photo (tried 2026-12-23, compress: fine; no test kept)
+- [x] Resize a very long thin picture; a negative size (regression)
 - [x] A photo with EXIF rotation (taken in portrait) keeps its orientation (images-archives; regression: Images → PDF)
 
 ## Archives
@@ -63,12 +72,13 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Extract a ZIP with folders; a damaged ZIP fails cleanly (images-archives)
 - [x] Extract a password-protected ZIP; wrong password explained (images-archives; regression: wording)
 - [ ] Extract a RAR and a 7z
-- [ ] A ZIP bomb (tiny file, huge content) does not freeze the tab
+- [ ] A ZIP bomb (tiny file, huge content) does not freeze the tab (60 KB → 60 MB is fine; bigger not tried)
 
 ## Video and audio
 - [x] Compress at every quality and size, convert MP4/WebM, trim, extract audio M4A/WAV (media)
 - [x] Trim with wrong times is refused; audio from a silent video is explained (media)
 - [x] A vertical phone video (720×1280) → compress keeps it vertical (media)
+- [x] Trim from a point after the end of the video (regression)
 - [ ] A 10-minute video (time and memory)
 - [ ] An MOV from an iPhone
 

@@ -6,7 +6,7 @@
 import { unzipSync } from "fflate";
 import { officeConvert, type EngineProgress } from "./engines";
 import { isPdf, type Output } from "./rpc";
-import { csv, docx, isRtlText, toNumber, xlsx, type Cell, type Sheet } from "./ooxml";
+import { csv, docx, isRtlText, parseCsv, toNumber, xlsx, type Cell, type Sheet } from "./ooxml";
 import { pdfBlocks, pdfPlainText, pdfSheets, readPdf, type Line } from "./pdftext";
 
 export type Target = "docx" | "xlsx" | "pdf" | "pptx" | "csv" | "txt" | "jpg" | "odf";
@@ -25,6 +25,14 @@ const baseName = (f: File) => f.name.replace(/\.[^.]+$/, "");
 const ext = (f: File) => f.name.split(".").pop()!.toLowerCase();
 const out = (name: string, data: Uint8Array, note?: string): Output => ({ name, type: MIME[name.split(".").pop()!] || "application/octet-stream", data, note });
 const asFile = (o: Output, name = o.name) => new File([o.data as BlobPart], name, { type: o.type });
+
+// LibreOffice opens CSV files as an empty sheet here, so they are read by us and handed on as Excel
+export async function csvAsXlsx(f: File): Promise<File> {
+  if (!/\.csv$/i.test(f.name)) return f;
+  const rows = parseCsv(new Uint8Array(await f.arrayBuffer()));
+  if (!rows.some(r => r.some(c => c !== null && c !== ""))) throw new Error(`${f.name} is empty.`);
+  return asFile(out(`${baseName(f)}.xlsx`, xlsx([{ name: baseName(f), rows, rtl: isRtlText(rows.slice(0, 200).flat().join(" ")) }])));
+}
 
 // documents that are not PDF yet get there through LibreOffice
 const toPdf = async (f: File, kind: Kind, p: EngineProgress) => (kind === "pdf" ? f : asFile(await officeConvert(f, "pdf", p)));
@@ -101,6 +109,10 @@ export async function convertDoc(f: File, to: Target, opts: { perPage?: boolean 
   if (!kind) throw new Error(`${f.name}: this tool reads PDF, Word, Excel, PowerPoint, OpenDocument, RTF, CSV and text files.`);
   if (ext(f) === to) throw new Error(`${f.name} is already ${LABEL[to]}.`);
   const b = baseName(f);
+  if (ext(f) === "csv") {
+    f = await csvAsXlsx(f);
+    if (to === "xlsx") return [out(f.name, new Uint8Array(await f.arrayBuffer()))];
+  }
   switch (to) {
     case "pdf":
       return [await officeConvert(f, "pdf", p)];

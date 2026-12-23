@@ -39,9 +39,9 @@ export function xlsx(sheets: Sheet[]): Uint8Array {
     "xl/styles.xml": XML + `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="11"/><name val="Arial"/></font><font><b/><sz val="11"/><name val="Arial"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf fontId="0"/><xf fontId="1" applyFont="1"/></cellXfs></styleSheet>`,
   };
   sheets.forEach((s, i) => {
-    const width = Math.max(0, ...s.rows.map(r => r.length));
+    const width = s.rows.reduce((m, r) => Math.max(m, r.length), 0);
     const cols = Array.from({ length: width }, (_, c) => {
-      const len = Math.max(4, ...s.rows.map(r => String(r[c] ?? "").length));
+      const len = s.rows.reduce((m, r) => Math.max(m, String(r[c] ?? "").length), 4);
       return `<col min="${c + 1}" max="${c + 1}" width="${Math.min(60, len + 2)}" customWidth="1"/>`;
     }).join("");
     const rows = s.rows.map((r, ri) => `<row r="${ri + 1}">${r.map((v, ci) => {
@@ -68,6 +68,31 @@ export const csv = (rows: Cell[][]) => new TextEncoder().encode("﻿" + rows.map
   const s = String(v ?? "");
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }).join(",")).join("\r\n") + "\r\n");
+
+// CSV as people have it: comma, semicolon or tab; UTF-8, UTF-16 or the old Hebrew Windows encoding; quoted cells
+export function parseCsv(data: Uint8Array): Cell[][] {
+  const utf16 = data[0] === 0xff && data[1] === 0xfe ? "utf-16le" : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : "";
+  let s: string;
+  try { s = new TextDecoder(utf16 || "utf-8", { fatal: true }).decode(data); } catch { s = new TextDecoder("windows-1255").decode(data); }
+  const hint = /^sep=(.)\r?\n/i.exec(s);
+  if (hint) s = s.slice(hint[0].length);
+  const first = s.slice(0, 20_000).replace(/"[^"]*"/g, "").split(/\r?\n/).find(l => l.trim()) || "";
+  const sep = hint?.[1] ?? [",", ";", "\t"].map(c => [c, first.split(c).length] as const).reduce((a, b) => (b[1] > a[1] ? b : a))[0];
+  const rows: Cell[][] = [];
+  let row: Cell[] = [], cell = "", quoted = false;
+  const endCell = () => { row.push(toNumber(cell)); cell = ""; };
+  const endRow = () => { endCell(); rows.push(row); row = []; };
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i];
+    if (quoted) { if (c !== '"') cell += c; else if (s[i + 1] === '"') { cell += c; i++; } else quoted = false; }
+    else if (c === '"' && cell === "") quoted = true;
+    else if (c === sep) endCell();
+    else if (c === "\n" || c === "\r") { if (c === "\r" && s[i + 1] === "\n") i++; endRow(); }
+    else cell += c;
+  }
+  if (cell || row.length) endRow();
+  return rows;
+}
 
 // ---------- Word
 function run(text: string, rtl: boolean, heading?: 1 | 2) {

@@ -102,7 +102,7 @@ export default function App() {
       setOutputs(outs); S.current.outputs = outs;
       setStatus({ msg: `Done in ${((performance.now() - t0) / 1000).toFixed(1)}s · ${outs.length} file${outs.length > 1 ? "s" : ""}`, kind: "done" });
     } catch (e) {
-      setStatus({ msg: (e as Error).message || String(e), kind: "error" });
+      setStatus({ msg: (e as Error | undefined)?.message || String(e || "Something went wrong. Try again."), kind: "error" });
     }
     setRunning(false);
   }, []);

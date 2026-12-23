@@ -1,7 +1,7 @@
 // Every tool: what it accepts, its options, and how it runs. The UI is generated from this list.
 import { call, isImage, isPdf, libarchive, normalizeImages, payloads, toPayload, type Output } from "./rpc";
-import { convertMedia, ocrPage, officeConvert, type EngineId, type MediaJob } from "./engines";
-import { convertDoc, DOC_EXT, type Target } from "./docconvert";
+import { convertMedia, mediaDuration, ocrPage, officeConvert, type EngineId, type MediaJob } from "./engines";
+import { convertDoc, csvAsXlsx, DOC_EXT, type Target } from "./docconvert";
 
 export type Option = [value: string, label: string, hint?: string];
 export type Field = {
@@ -126,7 +126,7 @@ export const TOOLS: Tool[] = [
     accept: ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv", multiple: true, check: f => OFFICE_EXT.test(f.name), engine: "office",
     run: async (files, _o, _st, ctx) => {
       const outs: Output[] = [];
-      for (const [i, f] of files.entries()) outs.push(await officeConvert(f, "pdf", (m, p) => ctx.progress(files.length > 1 ? `File ${i + 1}/${files.length}: ${m}` : m, p)));
+      for (const [i, f] of files.entries()) outs.push(await officeConvert(await csvAsXlsx(f), "pdf", (m, p) => ctx.progress(files.length > 1 ? `File ${i + 1}/${files.length}: ${m}` : m, p)));
       return outs;
     } },
 
@@ -237,9 +237,11 @@ export const TOOLS: Tool[] = [
     run: (files, o, _st, ctx) => media(files, { container: o.container as "mp4" | "webm", quality: "high" }, ctx) },
   { group: "Video & audio", id: "vtrim", title: "Trim video", desc: "Keep only the part you need.", ...VIDEO, multiple: false, engine: "video",
     fields: [{ id: "start", label: "Start (m:ss)", type: "text", placeholder: "0:00" }, { id: "end", label: "End (m:ss, empty = to the end)", type: "text", placeholder: "e.g. 1:30" }],
-    run: (files, o, _st, ctx) => {
+    run: async (files, o, _st, ctx) => {
       const start = seconds(o.start) ?? 0, end = seconds(o.end);
       if (end !== undefined && end <= start) throw new Error("End must be after start");
+      const length = await mediaDuration(files[0]);
+      if (start > 0 && start >= length) throw new Error(`The video is only ${Math.floor(length / 60)}:${String(Math.floor(length % 60)).padStart(2, "0")} long, so it can't start there.`);
       return media(files, { container: "mp4", start, end }, ctx);
     } },
   { group: "Video & audio", id: "vaudio", title: "Extract audio", desc: "Save the sound of a video (or convert audio) as M4A or WAV.",

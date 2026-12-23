@@ -21,6 +21,9 @@ export default defineConfig({
     baseURL: url,
     // full Chromium (not the headless shell): WebCodecs, MediaRecorder and service workers behave like in Chrome
     channel: "chromium",
+    // a virtual audio clock: with a sleeping monitor as the default speaker the real one never advances, and the
+    // clips recorded by app.video() come out empty (QA 2026-12-23)
+    launchOptions: { args: ["--disable-audio-output"] },
     acceptDownloads: true,
     trace: "retain-on-failure",
     screenshot: "only-on-failure",

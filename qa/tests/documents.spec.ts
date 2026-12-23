@@ -159,3 +159,20 @@ test.describe("More use cases (explore 2026-12-07)", () => {
     for (const s of ["Q1 item 1", "Q2 item 3", "Q3 item 2", "3022"]) expect(t).toContain(s);
   });
 });
+
+test("a table on a turned page (sideways text) → CSV: every value in its column (explore 2026-12-23)", async ({ app }) => {
+  const { PDFDocument, StandardFonts, degrees } = await import("pdf-lib");
+  const rows = [["Item", "Qty", "Price"], ["Apples", "3", "4.5"], ["Bread", "2", "7"], ["Milk", "10", "6.1"]];
+  const d = await PDFDocument.create(), p = d.addPage([595, 842]), font = await d.embedFont(StandardFonts.Helvetica);
+  rows.forEach((r, i) => r.forEach((c, k) => p.drawText(c, { x: 60 + i * 22, y: 60 + k * 140, size: 11, font, rotate: degrees(90) })));
+  p.setRotation(degrees(90));
+  const [o] = await app.ok("docconv", [{ name: "t.pdf", type: "application/pdf", data: await d.save() }], { to: "csv" });
+  expect(csvRows(o.data)).toEqual(rows);
+});
+test("RTF → Word and a Hebrew .txt → PDF keep the text (explore 2026-12-23)", async ({ app }) => {
+  const f = (name: string, s: string) => ({ name, type: "", data: new TextEncoder().encode(s) });
+  const [w] = await app.ok("docconv", [f("a.rtf", "{\\rtf1\\ansi Hello {\\b bold} world}")], { to: "docx" });
+  expect(xmlText(zipText(w.data, "word/document.xml")).replace(/\s+/g, " ")).toContain("Hello bold world");
+  const [p] = await app.ok("office", [f("a.txt", "שלום עולם\nשורה 123\n")]);
+  expect((await pdfText(p.data))[0]).toContain("שלום עולם");
+});

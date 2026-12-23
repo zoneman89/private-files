@@ -218,3 +218,14 @@ test.describe("More use cases (explore 2026-12-07)", () => {
     await app.fails("crop", [await makePdf(1)], { top: "200", bottom: "200", left: "10", right: "10" });
   });
 });
+
+test("merge a 200-page PDF with another (explore 2026-12-23)", async ({ app }) => {
+  const [o] = await app.ok("merge", [await makePdf(200), await makePdf(1)]);
+  expect((await pdf(o.data)).pages).toBe(201);
+});
+for (const pw of ["סיסמה1", "a b\"c"])
+  test(`protect and unlock with the password ${pw} (explore 2026-12-23)`, async ({ app }) => {
+    const [p] = await app.ok("protect", [await makePdf(1)], { password: pw });
+    const [u] = await app.ok("unlock", [asIn(p)], { password: pw });
+    expect((await pdfText(u.data))[0]).toContain("quick");
+  });

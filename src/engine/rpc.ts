@@ -51,7 +51,7 @@ let heicLib: Promise<any> | null = null;
 export const heic = () => (heicLib ??= import(/* @vite-ignore */ at("vendor/heic/heic-to.js")));
 async function decodeHeic(f: File) {
   const { heicTo } = await heic();
-  const blob = await heicTo({ blob: f, type: "image/png" });
+  const blob = await heicTo({ blob: f, type: "image/png" }).catch(() => { throw new Error(`Couldn't read ${f.name}: it is damaged or not really a HEIC photo.`); });
   return new File([blob], f.name.replace(/\.(heic|heif)$/i, ".png"), { type: "image/png" });
 }
 // EXIF orientation of a JPEG (1 = upright, 2-8 = flipped/rotated); 1 when absent

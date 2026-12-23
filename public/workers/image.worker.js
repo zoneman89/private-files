@@ -3,10 +3,11 @@ const EXT = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const base = name => name.replace(/\.[^.]+$/, "");
 
 async function convertOne(f, { format = "image/jpeg", quality = 0.85, maxSide = 0 }) {
+  const max = Number(maxSide || 0);
+  if (!(max >= 0)) throw new Error("The longest side must be a positive number of pixels, e.g. 1920.");
   const bmp = await createImageBitmap(new Blob([f.data], { type: f.type }));
   let { width: w, height: h } = bmp;
-  const max = Number(maxSide) || 0;
-  if (max && Math.max(w, h) > max) { const s = max / Math.max(w, h); w = Math.round(w * s); h = Math.round(h * s); }
+  if (max && Math.max(w, h) > max) { const s = max / Math.max(w, h); w = Math.max(1, Math.round(w * s)); h = Math.max(1, Math.round(h * s)); }
   const canvas = new OffscreenCanvas(w, h);
   const ctx = canvas.getContext("2d");
   if (format === "image/jpeg") { ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, w, h); } // JPEG has no transparency
