@@ -80,6 +80,12 @@ function readOrientation(b: Uint8Array): number {
   return 1;
 }
 
+// what a picture really is, from its first bytes: "whatsapp.jpg" is often a WebP
+async function realType(f: File) {
+  const b = new Uint8Array(await f.slice(0, 4).arrayBuffer());
+  return b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47 ? "image/png" : b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff ? "image/jpeg" : "";
+}
+
 // PNG/JPEG pass through; HEIC and everything else become PNG (for PDF embedding / the canvas)
 export async function normalizeImages(files: File[], keepJpegPng = true) {
   const out: File[] = [];
@@ -87,8 +93,10 @@ export async function normalizeImages(files: File[], keepJpegPng = true) {
     if (isHeic(f)) f = await decodeHeic(f);
     // a phone photo taken upright is stored sideways plus an EXIF "rotate me" tag, which PDFs ignore:
     // such JPEGs are re-encoded upright (the image worker's decoder applies the tag)
-    if (keepJpegPng && f.type === "image/png") { out.push(f); continue; }
-    if (keepJpegPng && f.type === "image/jpeg") {
+    const type = keepJpegPng ? await realType(f) : "";
+    if (type && type !== f.type) f = new File([f], f.name, { type });
+    if (type === "image/png") { out.push(f); continue; }
+    if (type === "image/jpeg") {
       if (exifOrientation(new Uint8Array(await f.slice(0, 128 * 1024).arrayBuffer())) <= 1) { out.push(f); continue; }
       const [jpg] = await call("image", "convert", [await toPayload(f)], { format: "image/jpeg", quality: 0.92 });
       out.push(new File([jpg.data as BlobPart], f.name, { type: "image/jpeg" }));

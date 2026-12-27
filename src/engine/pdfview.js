@@ -45,11 +45,13 @@ export const canvasBlob = (canvas, type = "image/jpeg", quality = 0.9) =>
 // text drawn on a canvas -> PNG bytes (any language/script, used for watermarks and typed signatures)
 export async function textPng(text, { font = "bold 160px system-ui, sans-serif", color = "#e5383b", pad = 20 } = {}) {
   const c = document.createElement("canvas"), g = c.getContext("2d");
-  g.font = font;
+  // the first letter decides the direction, as in the text box: it puts the "!" of "סודי!" on the left
+  const direction = /^[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFC]/.test(text.replace(/^[^\p{L}]+/u, "")) ? "rtl" : "ltr";
+  g.font = font; g.direction = direction; g.textAlign = "left";
   const m = g.measureText(text);
   const h = Math.ceil(m.actualBoundingBoxAscent + m.actualBoundingBoxDescent) || 160;
   c.width = Math.ceil(m.width) + pad * 2; c.height = h + pad * 2;
-  g.font = font; g.fillStyle = color; g.textBaseline = "alphabetic";
+  g.font = font; g.fillStyle = color; g.textBaseline = "alphabetic"; g.direction = direction; g.textAlign = "left";
   g.fillText(text, pad, pad + (m.actualBoundingBoxAscent || h));
   return new Uint8Array(await (await canvasBlob(c, "image/png")).arrayBuffer());
 }

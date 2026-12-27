@@ -75,20 +75,33 @@ function toLines(items: Item[]): Line[] {
   });
 }
 
-// a short text line right under a table row is the rest of a wrapped cell ("תשלום כרטיס" / "אשראי")
-const continues = (row: Line, l: Line) => l.cells.length < row.cells.length && l.y - row.y < Math.max(l.h, row.h) * 1.6
-  && l.cells.every(c => typeof toNumber(c.text) === "string");
+// usual distance between table rows, from lines that are surely rows (at least as many cells as the row above)
+function rowPitch(lines: Line[]): number | undefined {
+  const gaps = lines.slice(1).flatMap((l, i) => {
+    const a = lines[i];
+    return a.cells.length >= 2 && l.cells.length >= a.cells.length && l.y > a.y ? [l.y - a.y] : [];
+  }).sort((a, b) => a - b);
+  return gaps[Math.floor(gaps.length / 2)];
+}
+// a short text line right under a table row is the rest of a wrapped cell ("תשלום כרטיס" / "אשראי"), unless it is a
+// row of its own with empty cells: such a row keeps the usual row distance, or has text in the first column
+function continues(row: Line, l: Line, pitch: number | undefined) {
+  const gap = l.y - row.y;
+  if (l.cells.length >= row.cells.length || gap >= Math.max(l.h, row.h) * 1.6 || !l.cells.every(c => typeof toNumber(c.text) === "string")) return false;
+  const first = l.cells[0].x0 < row.cells[0].x1 && l.cells[0].x1 > row.cells[0].x0;
+  if (l.cells.length === 1 && !first) return true;
+  return pitch === undefined ? !(first && l.cells.length >= 2) : gap < pitch * 0.9;
+}
 
-// align the cells of many lines into columns. A column is a horizontal band that the cells of table rows (lines with
-// 2+ cells) cover: overlapping cells share a column, so left-, right- and center-aligned values line up.
-export function columns(lines: Line[], typed = true): Cell[][] {
-  const val = (t: string): Cell => (typed ? toNumber(t) : t);   // Excel gets numbers; Word keeps the text as printed
-  if (!lines.length) return [];
+type Band = [x0: number, x1: number];
+const overlaps = (a: number, b: number, band: Band) => a < band[1] - 1 && b > band[0] + 1;
+// A column is a horizontal band that the cells of table rows (lines with 2+ cells) cover: overlapping cells share a
+// column, so left-, right- and center-aligned values line up. First band = first column as read.
+function bandsOf(lines: Line[]): Band[] {
   const rtl = lines.filter(l => l.rtl).length > lines.length / 2;
   const tableLines = lines.filter(l => l.cells.length >= 2);
   // narrowest cells first; a cell that would join two existing bands spans columns (a title, merged cells) and is skipped
-  let bands: [number, number][] = [];
-  const overlaps = (a: number, b: number, band: [number, number]) => a < band[1] - 1 && b > band[0] + 1;
+  let bands: Band[] = [];
   for (const [a, b] of tableLines.flatMap(l => l.cells.map(c => [c.x0, c.x1] as [number, number])).sort((p, q) => (p[1] - p[0]) - (q[1] - q[0]))) {
     const hit = bands.filter(band => overlaps(a, b, band));
     if (!hit.length) bands.push([a, b]);
@@ -101,6 +114,13 @@ export function columns(lines: Line[], typed = true): Cell[][] {
     return acc;
   }, []);
   if (rtl) bands.reverse();                       // column A = rightmost band
+  return bands;
+}
+// align the cells of many lines into columns
+export function columns(lines: Line[], typed = true, bands = bandsOf(lines)): Cell[][] {
+  const val = (t: string): Cell => (typed ? toNumber(t) : t);   // Excel gets numbers; Word keeps the text as printed
+  if (!lines.length) return [];
+  const pitch = rowPitch(lines);
   const width = Math.max(1, bands.length);
   const band = (c: CellBox) => {   // the band this cell overlaps most
     let best = 0, most = -Infinity;
@@ -110,7 +130,7 @@ export function columns(lines: Line[], typed = true): Cell[][] {
   const rows: Cell[][] = [];
   let prev: { line: Line; row: Cell[] } | null = null;    // the table row just above
   for (const l of lines) {
-    if (prev && continues(prev.line, l)) {
+    if (prev && continues(prev.line, l, pitch)) {
       for (const c of l.cells) { const k = band(c); prev.row[k] = prev.row[k] === null ? c.text : `${prev.row[k]} ${c.text}`; }
       prev.line = { ...prev.line, y: l.y };
       continue;
@@ -149,9 +169,42 @@ export function pdfSheets(pages: Line[][], perPage: boolean, base: string): Shee
   pages = joinPageBreaks(pages);
   const rtl = pages.flat().filter(l => l.rtl).length > pages.flat().length / 2;
   if (perPage) return pages.map((p, i) => ({ name: `${pages.length > 1 ? "Page " + (i + 1) : base}`, rows: trimCols(columns(p)), rtl }));
-  // one sheet: columns are aligned per page (layouts can shift between pages), then stacked
-  const rows = pages.flatMap(p => trimCols(columns(p)));
+  // one sheet: pages with the same layout share their columns, so a column that is empty on one page stays in place;
+  // a page with another layout starts a new group of columns
+  // the same column on two pages starts, ends or is centered at the same place
+  const aligned = (a: Band, b: Band) => [a[0] - b[0], a[1] - b[1], (a[0] + a[1] - b[0] - b[1]) / 2].some(d => Math.abs(d) < 4);
+  const groups: { pages: Line[][]; bands: Band[] }[] = [];
+  for (const p of pages) {
+    const own = bandsOf(p), g = groups[groups.length - 1];
+    if (g) {
+      const all = bandsOf([...g.pages.flat(), ...p]);
+      const shared = own.filter(b => g.bands.some(c => aligned(b, c))).length;
+      if (!own.length || !g.bands.length || (shared >= own.length / 2 && all.length >= Math.max(own.length, g.bands.length))) { g.pages.push(p); g.bands = all; continue; }
+    }
+    groups.push({ pages: [p], bands: own });
+  }
+  const rows = groups.flatMap(g => trimCols(g.pages.flatMap(p => columns(p, true, g.bands))));
   return [{ name: base, rows, rtl }];
+}
+
+// Newspaper columns look like a table (lines side by side), but nearly every "cell" is a piece of a sentence.
+// Returns their lines one column after the other, and where they end; null when it is a real table.
+function newspaper(lines: Line[], from: number, to: number): { lines: Line[]; end: number } | null {
+  const run = lines.slice(from, to), cells = run.flatMap(l => l.cells);
+  if (run.length < 5 || cells.filter(c => c.text.split(" ").length >= 3).length < cells.length * 0.8) return null;
+  if (cells.some(c => typeof toNumber(c.text) === "number")) return null;
+  if ((rowPitch(run) ?? Infinity) > run[0].h * 1.6) return null;      // table rows usually have more air
+  const bands = bandsOf(run);
+  if (bands.length < 2 || bands.length > 4) return null;
+  // a longer column goes on alone below the others
+  let end = to;
+  while (end < lines.length && lines[end].y - lines[end - 1].y < lines[end].h * 1.6 && Math.abs(lines[end].h - run[0].h) < 1
+    && lines[end].cells.every(c => bands.filter(b => overlaps(c.x0, c.x1, b)).length === 1)) end++;
+  const all = lines.slice(from, end);
+  return { end, lines: bands.flatMap(b => all.flatMap(l => {
+    const mine = l.cells.filter(c => overlaps(c.x0, c.x1, b) && bands.find(x => overlaps(c.x0, c.x1, x)) === b);
+    return mine.length ? [{ ...l, cells: mine, text: mine.map(c => c.text).join(" ") }] : [];
+  })).map(l => ({ ...l, cells: [{ ...l.cells[0], text: l.text }] })) };
 }
 
 // lines -> Word blocks: paragraphs (joined lines), headings (bigger text), tables (3+ lines in a row with 2+ cells)
@@ -162,10 +215,13 @@ export function pdfBlocks(pages: Line[][]): Block[] {
   const body = sizes[Math.floor(sizes.length / 2)] || 10;
   pages.forEach((lines, pi) => {
     let pageBreak = pi > 0;
+    const pitch = rowPitch(lines);
     for (let i = 0; i < lines.length; ) {
       // table run
       let j = i, last = -1;
-      while (j < lines.length && (lines[j].cells.length >= 2 || (last >= 0 && continues(lines[last], lines[j])))) { if (lines[j].cells.length >= 2) last = j; j++; }
+      while (j < lines.length && (lines[j].cells.length >= 2 || (last >= 0 && continues(lines[last], lines[j], pitch)))) { if (lines[j].cells.length >= 2) last = j; j++; }
+      const news = newspaper(lines, i, j);
+      if (news) { lines = [...lines.slice(0, i), ...news.lines, ...lines.slice(news.end)]; continue; }
       if (j - i >= 3) {
         const rows = trimCols(columns(lines.slice(i, j), false)).map(r => r.map(v => (v === null ? "" : String(v))));
         blocks.push({ kind: "table", rows, rtl: lines[i].rtl, pageBreak });
@@ -178,6 +234,7 @@ export function pdfBlocks(pages: Line[][]): Block[] {
       while (k < lines.length && lines[k].cells.length < 2) {
         const prev = lines[k - 1], l = lines[k];
         if (l.rtl !== first.rtl || Math.abs(l.h - first.h) > first.h * 0.2 || l.y - prev.y > Math.max(prev.h, l.h) * 1.75) break;
+        if (l.y < prev.y && /[.!?:]$/.test(text)) break;             // next newspaper column, after a finished sentence
         const next = l.cells.map(c => c.text).join(" ");
         text = !first.rtl && /[a-z]-$/i.test(text) ? text.slice(0, -1) + next : text + " " + next;   // re-join hyphenated words
         k++;

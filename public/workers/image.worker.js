@@ -5,7 +5,8 @@ const base = name => name.replace(/\.[^.]+$/, "");
 async function convertOne(f, { format = "image/jpeg", quality = 0.85, maxSide = 0 }) {
   const max = Number(maxSide || 0);
   if (!(max >= 0)) throw new Error("The longest side must be a positive number of pixels, e.g. 1920.");
-  const bmp = await createImageBitmap(new Blob([f.data], { type: f.type }));
+  const bmp = await createImageBitmap(new Blob([f.data], { type: f.type }))
+    .catch(() => { throw new Error(`Couldn't read ${f.name}: it is damaged or not a picture this browser can open.`); });
   let { width: w, height: h } = bmp;
   if (max && Math.max(w, h) > max) { const s = max / Math.max(w, h); w = Math.max(1, Math.round(w * s)); h = Math.max(1, Math.round(h * s)); }
   const canvas = new OffscreenCanvas(w, h);

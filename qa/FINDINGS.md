@@ -2,6 +2,85 @@
 
 Confirmed bugs found by QA (see `.claude/agents/qa-explorer.md`). Newest first.
 
+## 2026-12-27 · critical · PDF → Excel / CSV: a column that is empty on one page shifts that page's values into the wrong columns (fixed)
+- Repro: 2-page statement, header only on page 1, page 2 has no credits → PDF → Excel or CSV.
+- Expected / actual: page 2 balance under Balance / it is under Credit. Status "Done".
+- Test: qa/tests/regression.spec.ts › "PDF → CSV: a column that is empty on page 2 does not move that page's other columns"
+- Suspected cause: src/engine/pdftext.ts `pdfSheets`: columns are found and trimmed per page, then stacked. Match each page's column positions to the previous page's (or compute them over all pages when the layouts agree).
+
+## 2026-12-27 · critical · PDF → Excel / Word / CSV: a table row with an empty cell is merged into the row above (fixed)
+- Repro: 10 pt table with 13 pt rows, one row without a city → any of the three.
+- Expected / actual: 5 rows / "Dana Levi Yossi Cohen Noa Bar" in one cell. Status "Done".
+- Test: qa/tests/regression.spec.ts › "PDF → CSV: a table row with an empty cell stays its own row"
+- Suspected cause: src/engine/pdftext.ts `continues`: any nearby line of text with fewer cells counts as wrapped text. For example, treat a line that starts in the first column as a new row, and compare with the table's usual row gap.
+
+## 2026-12-27 · critical · Excel → CSV / text: dates come out as serial numbers (fixed)
+- Repro: xlsx with a date cell 1/1/2026 → CSV or text. (Excel → Word is correct.)
+- Expected / actual: the date / 46023.
+- Test: qa/tests/regression.spec.ts › "Excel → CSV: a date stays a date, not a serial number"
+- Suspected cause: src/engine/docconvert.ts `htmlSheets` uses `sdval` for every cell. Use the shown text when `sdnum` has a date/time format.
+
+## 2026-12-27 · critical · Excel → CSV / text: cells merged downwards shift the rows below by one column (fixed)
+- Repro: A2:A3 merged → CSV.
+- Expected / actual: row 3 starts with an empty cell / its values move one column to the left.
+- Test: qa/tests/regression.spec.ts › "Excel → CSV: cells merged downwards do not move the next row's columns"
+- Suspected cause: src/engine/docconvert.ts `htmlSheets` handles colSpan but not rowSpan.
+
+## 2026-12-27 · high · Office → PDF / Convert: an old Hebrew .txt (Windows-1255) comes out as unreadable symbols (fixed)
+- Repro: Hebrew text file saved by old Notepad → PDF or Word.
+- Expected / actual: readable Hebrew / "����". Status "Done".
+- Test: qa/tests/regression.spec.ts › "an old Hebrew .txt (Windows encoding) → PDF is readable"
+- Suspected cause: text files go to LibreOffice as they are. Decode as `parseCsv` does and hand on UTF-8.
+
+## 2026-12-27 · medium · Excel / Word → CSV: two lines in one cell are glued together (fixed)
+- Repro: a cell with Alt+Enter (Excel) or Shift+Enter (Word): "Herzl 5" / "Haifa" → CSV.
+- Expected / actual: "Herzl 5 Haifa" / "Herzl 5Haifa".
+- Test: qa/tests/regression.spec.ts › "Excel / Word → CSV: two lines in one cell are not glued into one word"
+- Suspected cause: src/engine/docconvert.ts: `textContent` drops <br>, and `ptext` reads only w:t (w:br and w:tab are lost).
+
+## 2026-12-27 · medium · tables: an area code in brackets, "(03)", becomes -3 (fixed)
+- Repro: Word table with "(03)" → CSV; `toNumber` is shared with PDF and CSV input.
+- Expected / actual: (03) / -3.
+- Test: qa/tests/regression.spec.ts › "Word → CSV: an area code in brackets, (03), is not turned into -3"
+- Suspected cause: src/engine/ooxml.ts `toNumber`: the leading-zero check does not look past "(" or "-".
+
+## 2026-12-27 · medium · Word → text: a document that ends with a table hangs the Office engine (fixed)
+- Repro: statement-en.docx → Text. Files saved by Word have an empty paragraph after the table and work; files made by other programs may not.
+- Expected / actual: text in 1-2 s / about 3 minutes, then "The Office engine stopped responding…".
+- Test: qa/tests/regression.spec.ts › "Word → text: a document that ends with a table does not hang the Office engine"
+- Suspected cause: LibreOffice's text export when a table is the last item. Append an empty paragraph to the .docx first, or build the text from document.xml.
+
+## 2026-12-27 · medium · Images → PDF: a picture whose extension does not match its content fails with a raw error (fixed)
+- Repro: WebP named .jpg, or JPG named .png. Convert & resize accepts both.
+- Expected / actual: works / "SOI not found in JPEG", "The input is not a PNG file!". A damaged .jpg gives the same raw text.
+- Test: qa/tests/regression.spec.ts › "Images → PDF: a WebP named .jpg (or a JPG named .png) works, as in Convert"
+- Suspected cause: src/engine/rpc.ts `normalizeImages` trusts the file type. Check the first bytes and re-encode when they disagree.
+
+## 2026-12-27 · medium · Extract archive: a single .gz / .bz2 / .xz file says "The archive is empty" (fixed)
+- Repro: note.txt.gz → Extract (the tool offers .gz, .bz2 and .xz). .tgz and .7z work.
+- Expected / actual: note.txt / an error.
+- Fixed for .gz. A lone .bz2 / .xz (no decoder in the browser) now gets a clear explanation instead.
+- Test: qa/tests/regression.spec.ts › "extract: a single .gz file (not a .tar.gz) is unpacked"
+- Suspected cause: libarchive needs its "raw" format for these. Use DecompressionStream for .gz; for the others support raw or stop offering them.
+
+## 2026-12-27 · low · Watermark: closing punctuation of Hebrew text is on the wrong side (fixed)
+- Repro: Watermark "סודי!".
+- Expected / actual: "!" on the left / on the right. The typed signature uses the same function (not checked).
+- Test: qa/tests/regression.spec.ts › "watermark: closing punctuation of Hebrew text is on the left"
+- Suspected cause: src/engine/pdfview.js `textPng` never sets `direction = "rtl"`.
+
+## 2026-12-27 · low · PDF → Word: newspaper columns become a table (fixed)
+- Repro: 3 columns of text, 8 lines each → Word.
+- Expected / actual: column after column / a 3-column table with a row per line.
+- Test: qa/tests/regression.spec.ts › "PDF → Word: newspaper columns are text, not a table"
+- Suspected cause: src/engine/pdftext.ts `pdfBlocks`: 3+ lines with 2+ cells are always a table.
+
+## 2026-12-27 · low · Compress video: "720p" makes a vertical phone video only 406 pixels wide (fixed)
+- Repro: 1080×1920 video, Max resolution 720p.
+- Expected / actual: 720×1280 / 406×720 (blurry).
+- Test: qa/tests/regression.spec.ts › "compress video: a vertical 1080×1920 phone video at 720p keeps 720 pixels across"
+- Suspected cause: src/engine/engines.ts `convertMedia` limits the height; limit the shorter side.
+
 ## 2026-12-23 · critical · remove: the removed page's content stays inside the file (fixed)
 - Repro: 2-page PDF with a photo on page 2 → Remove pages, "2".
 - Expected / actual: the page's content is gone / the file shows 1 page, but the photo (and text) of page 2 is still in it, full size, and can be extracted.

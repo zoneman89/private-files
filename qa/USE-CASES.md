@@ -11,6 +11,7 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Fill a PDF form in English, keep it editable or lock it (pdf: fill)
 - [x] Fill a PDF form in Hebrew with numbers and English in the same field (pdf: fill)
 - [x] Stamp "טיוטה - לא להפצה" on every page (pdf: watermark)
+- [x] A Hebrew watermark that ends with punctuation (regression)
 - [x] Number pages "Page 1 of 10", skip the cover (pdf: numbers)
 - [x] Password-protect a payslip, open it again; wrong password is explained (pdf: security)
 - [x] Fill a form that has radio buttons and multi-line text fields (pdf; regression: auto-size multi-line, Hebrew line order)
@@ -40,23 +41,28 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] Scanned PDF → Word/Excel says "run OCR first" (documents)
 - [x] PDF → JPG/PNG at 72/150/300 DPI, chosen pages (pdf)
 - [x] Phone photos (JPG/PNG/WebP mixed) → one PDF, A4 or image size (pdf)
-- [ ] An invoice PDF with a table that has merged header cells → Excel
-- [ ] A 3-column newsletter PDF → Word (columns must not become a table)
+- [x] An invoice PDF with a table that has merged header cells → Excel (tried 2026-12-27: values right, one extra empty column; no test kept)
+- [x] A 3-column newsletter PDF → Word (columns must not become a table) (regression)
 - [x] An English bank statement with negative numbers in brackets "(1,200.00)" → Excel numbers (documents)
-- [ ] A .doc (old Word) → PDF
+- [x] A .doc (old Word) → PDF (tried 2026-12-27, Hebrew: fine; no test kept)
 - [x] An .rtf → Word, a Hebrew .txt → PDF (documents)
 - [x] A CSV of clients (Hebrew) → Excel and PDF (regression)
+- [x] A statement whose page 2 has no credits → Excel (regression)
+- [x] A PDF table with empty cells → Excel / Word (regression)
+- [x] An Excel file with dates, merged cells and two-line cells → CSV (regression)
+- [x] A Word table with phone area codes or two-line cells → CSV; one that ends with a table → text (regression)
+- [x] An old Hebrew .txt (Windows encoding) → PDF (regression)
 - [x] An Excel file with 3 sheets → Word: every sheet's data (documents; sheet names not checked)
 - [x] A HEIC photo → PDF and → JPG (regression; fixture made with macOS `sips`, not by a phone)
 - [x] A PDF where text is rotated (landscape page) → Excel (documents: as CSV)
-- [ ] An owner-restricted PDF → PDF → Word / Excel (returned "Done"; content not checked)
+- [x] An owner-restricted PDF → Word (tried 2026-12-27: text of all pages kept; no test kept)
 
 ## Scans and OCR
 - [x] English photo of an invoice → searchable PDF + text (documents)
 - [x] Hebrew + English scan (documents)
 - [x] 3-page scanned PDF at 300 DPI (documents)
-- [ ] A crooked (rotated 5°) photo of a page
-- [ ] A low-contrast scan (gray text on gray)
+- [x] A crooked (rotated 5°) photo of a page (tried 2026-12-27, English: fine; no test kept)
+- [x] A low-contrast scan (gray text on gray) (tried 2026-12-27, English: fine; no test kept)
 
 ## Images
 - [x] A transparent PNG → PDF: background white (images-archives)
@@ -65,13 +71,16 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] A PNG with transparency → JPG (background must be white, not black) (images-archives)
 - [x] A 50-megapixel photo (tried 2026-12-23, compress: fine; no test kept)
 - [x] Resize a very long thin picture; a negative size (regression)
+- [x] Images → PDF with a wrong file extension (WebP named .jpg) (regression)
 - [x] A photo with EXIF rotation (taken in portrait) keeps its orientation (images-archives; regression: Images → PDF)
 
 ## Archives
 - [x] Create a ZIP with Hebrew file names and extract it back (images-archives)
 - [x] Extract a ZIP with folders; a damaged ZIP fails cleanly (images-archives)
 - [x] Extract a password-protected ZIP; wrong password explained (images-archives; regression: wording)
-- [ ] Extract a RAR and a 7z
+- [x] Extract a 7z and a .tgz with Hebrew names (tried 2026-12-27: fine; no test kept)
+- [x] Extract a single .gz file (regression)
+- [ ] Extract a RAR (no tool here to make one)
 - [ ] A ZIP bomb (tiny file, huge content) does not freeze the tab (60 KB → 60 MB is fine; bigger not tried)
 
 ## Video and audio
@@ -80,7 +89,8 @@ The QA explorer agent (`.claude/agents/qa-explorer.md`) picks uncovered ones eac
 - [x] A vertical phone video (720×1280) → compress keeps it vertical (media)
 - [x] Trim from a point after the end of the video (regression)
 - [ ] A 10-minute video (time and memory)
-- [ ] An MOV from an iPhone
+- [x] An iPhone-style MOV: H.264 with a rotation tag, and HEVC (tried 2026-12-27 with files made by ffmpeg: fine; no test kept)
+- [x] A vertical 1080×1920 video compressed to 720p (regression)
 
 ## The site itself
 - [x] Every tool opens from the menu; the file picker; download; ZIP all (ui)

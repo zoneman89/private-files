@@ -110,7 +110,9 @@ export async function convertMedia(f: File, job: MediaJob, progress: EngineProgr
   const conv = await mb.Conversion.init({
     input, output,
     video: job.audioOnly ? { discard: true } : async (track: any) => ({
-      ...(job.maxHeight && track.displayHeight > job.maxHeight ? { height: job.maxHeight } : {}),
+      // "720p" is the shorter side: a vertical phone video becomes 720×1280, not 405×720
+      ...(job.maxHeight && Math.min(track.displayWidth, track.displayHeight) > job.maxHeight
+        ? track.displayWidth < track.displayHeight ? { width: job.maxHeight } : { height: job.maxHeight } : {}),
       ...(job.quality ? { bitrate: Q[job.quality] } : {}),
     }),
     audio: job.quality ? { bitrate: Q[job.quality === "very-low" ? "low" : job.quality] } : {},

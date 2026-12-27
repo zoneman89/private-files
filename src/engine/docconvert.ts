@@ -3,10 +3,10 @@
 //  - Excel -> Word: LibreOffice via HTML (the sheets become Word tables)
 //  - Word -> Excel: the document's tables become sheets (read from the .docx itself; other Word formats go to .docx first)
 //  - PDF (and PowerPoint, via PDF) -> Word / Excel / CSV / text: the PDF's text layer, rebuilt into paragraphs and tables
-import { unzipSync } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 import { officeConvert, type EngineProgress } from "./engines";
 import { isPdf, type Output } from "./rpc";
-import { csv, docx, isRtlText, parseCsv, toNumber, xlsx, type Cell, type Sheet } from "./ooxml";
+import { csv, decodeText, docx, isRtlText, parseCsv, toNumber, xlsx, type Cell, type Sheet } from "./ooxml";
 import { pdfBlocks, pdfPlainText, pdfSheets, readPdf, type Line } from "./pdftext";
 
 export type Target = "docx" | "xlsx" | "pdf" | "pptx" | "csv" | "txt" | "jpg" | "odf";
@@ -26,8 +26,10 @@ const ext = (f: File) => f.name.split(".").pop()!.toLowerCase();
 const out = (name: string, data: Uint8Array, note?: string): Output => ({ name, type: MIME[name.split(".").pop()!] || "application/octet-stream", data, note });
 const asFile = (o: Output, name = o.name) => new File([o.data as BlobPart], name, { type: o.type });
 
-// LibreOffice opens CSV files as an empty sheet here, so they are read by us and handed on as Excel
-export async function csvAsXlsx(f: File): Promise<File> {
+// LibreOffice opens CSV files as an empty sheet here, so they are read by us and handed on as Excel; it also does not
+// recognise old text encodings, so text files are handed on as UTF-8
+export async function forOffice(f: File): Promise<File> {
+  if (/\.txt$/i.test(f.name)) return new File([decodeText(new Uint8Array(await f.arrayBuffer()))], f.name, { type: MIME.txt });
   if (!/\.csv$/i.test(f.name)) return f;
   const rows = parseCsv(new Uint8Array(await f.arrayBuffer()));
   if (!rows.some(r => r.some(c => c !== null && c !== ""))) throw new Error(`${f.name} is empty.`);
@@ -44,28 +46,61 @@ async function pdfPages(f: File, p: EngineProgress): Promise<Line[][]> {
   return pages;
 }
 
+// LibreOffice hangs when it writes text from a Word file whose last item is a table (Word itself always adds an empty
+// paragraph there, other programs do not): add that paragraph
+async function withLastParagraph(f: File): Promise<File> {
+  if (!/\.docx$/i.test(f.name)) return f;
+  try {
+    const parts = unzipSync(new Uint8Array(await f.arrayBuffer())), main = "word/document.xml";
+    const xml = strFromU8(parts[main]);
+    const fixed = xml.replace(/(<\/w:tbl>)(\s*(?:<w:sectPr\b(?:(?!<w:sectPr\b)[\s\S])*)?<\/w:body>)/, "$1<w:p/>$2");
+    if (fixed === xml) return f;
+    parts[main] = strToU8(fixed);
+    return new File([zipSync(parts) as BlobPart], f.name, { type: f.type });
+  } catch { return f; }   // not a readable .docx: LibreOffice reports it
+}
+
 const clean = (s: string | null | undefined) => (s || "").replace(/\s+/g, " ").trim();
 const noTables = (f: File, paras: string[]): Sheet[] => {
   if (!paras.length) throw new Error(`${f.name}: no text or tables found.`);
   return [{ name: baseName(f), rows: paras.map(s => [s]), rtl: isRtlText(paras.join("")) }];
 };
 
+// "1033;0;MM/DD/YYYY" (LibreOffice's sdnum: languages, then the number format) -> is it a date or a time? Its number is
+// then a count of days, which nobody wants to see
+function isDateFormat(sdnum: string | null) {
+  const format = (sdnum || "").split(";").slice(2).join(";").replace(/"[^"]*"|\[[^\]]*\]|\\./g, "");
+  return !/^(general|standard)$/i.test(format) && /[ymdhs]/i.test(format);
+}
+
 // Excel -> HTML (LibreOffice computes every formula) -> one sheet per table
 async function htmlSheets(f: File, p: EngineProgress): Promise<Sheet[]> {
   const html = await officeConvert(f, "html", p);
   // DOMParser builds an inert document: no scripts run and nothing is fetched
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(html.data), "text/html");
+  doc.querySelectorAll("br").forEach(e => e.replaceWith(" "));   // two lines in a cell are two words
   const sheets: Sheet[] = [];
   let heading = "";
   for (const e of doc.querySelectorAll("h1,h2,h3,table")) {
     if (e.tagName !== "TABLE") { heading = clean(e.textContent).replace(/^(Sheet|גיליון)\s*\d+\s*:\s*/i, ""); continue; }
     if (e.parentElement?.closest("table")) continue;
     const t = e as HTMLTableElement;
-    const rows: Cell[][] = [...t.rows].map(tr => [...tr.cells].flatMap(td => {
-      const v = td.getAttribute("sdval");   // LibreOffice keeps the exact number of a spreadsheet cell here
-      const cell: Cell = v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : toNumber(clean(td.textContent));
-      return [cell, ...Array(Math.max(0, td.colSpan - 1)).fill(null)];
-    })).filter(r => r.some(c => c !== null && c !== ""));
+    const covered: number[] = [];   // per column: how many of the next rows a cell merged downwards still covers
+    const rows: Cell[][] = [...t.rows].map(tr => {
+      const row: Cell[] = [];
+      const skip = () => { while (covered[row.length] > 0) { covered[row.length]--; row.push(null); } };
+      for (const td of tr.cells) {
+        skip();
+        const v = td.getAttribute("sdval");   // LibreOffice keeps the exact number of a spreadsheet cell here
+        const exact = v !== null && v !== "" && Number.isFinite(Number(v)) && !isDateFormat(td.getAttribute("sdnum"));
+        for (let k = 0; k < td.colSpan; k++) {
+          covered[row.length] = td.rowSpan - 1;
+          row.push(k ? null : exact ? Number(v) : toNumber(clean(td.textContent)));
+        }
+      }
+      skip();
+      return row;
+    }).filter(r => r.some(c => c !== null && c !== ""));
     if (rows.length) sheets.push({ name: heading || `Sheet${sheets.length + 1}`, rows, rtl: isRtlText(clean(t.textContent)) });
     heading = "";
   }
@@ -80,7 +115,7 @@ async function wordSheets(f: File, p: EngineProgress): Promise<Sheet[]> {
   const xml = unzipSync(new Uint8Array(await file.arrayBuffer()), { filter: e => e.name === "word/document.xml" })["word/document.xml"];
   if (!xml) throw new Error(`${f.name}: not a valid Word document.`);
   const doc = new DOMParser().parseFromString(new TextDecoder().decode(xml), "application/xml");
-  const ptext = (e: Element) => clean([...e.getElementsByTagNameNS(W, "t")].map(t => t.textContent).join(""));
+  const ptext = (e: Element) => clean([...e.getElementsByTagNameNS(W, "*")].map(t => t.localName === "t" ? t.textContent : ["br", "cr"].includes(t.localName) || (t.localName === "tab" && t.parentElement?.localName === "r") ? " " : "").join(""));
   const body = doc.getElementsByTagNameNS(W, "body")[0];
   if (!body) throw new Error(`${f.name}: not a valid Word document.`);
   const sheets: Sheet[] = [];
@@ -110,9 +145,9 @@ export async function convertDoc(f: File, to: Target, opts: { perPage?: boolean 
   if (ext(f) === to) throw new Error(`${f.name} is already ${LABEL[to]}.`);
   const b = baseName(f);
   if (ext(f) === "csv") {
-    f = await csvAsXlsx(f);
+    f = await forOffice(f);
     if (to === "xlsx") return [out(f.name, new Uint8Array(await f.arrayBuffer()))];
-  }
+  } else f = await forOffice(f);
   switch (to) {
     case "pdf":
       return [await officeConvert(f, "pdf", p)];
@@ -142,7 +177,7 @@ export async function convertDoc(f: File, to: Target, opts: { perPage?: boolean 
       return sheets.map(s => out(sheets.length > 1 ? `${b}-${s.name.replace(/[\\/:*?"<>|]/g, " ")}.csv` : `${b}.csv`, csv(s.rows), `${s.rows.length} rows`));
     }
     case "txt": {
-      if (kind === "text") return [{ ...(await officeConvert(f, "txt", p)), type: MIME.txt }];
+      if (kind === "text") return [{ ...(await officeConvert(await withLastParagraph(f), "txt", p)), type: MIME.txt }];
       if (kind === "sheet") {
         const sheets = await htmlSheets(f, p);
         return [out(`${b}.txt`, new TextEncoder().encode(sheets.map(s => s.rows.map(r => r.map(c => c ?? "").join("\t")).join("\n")).join("\n\n") + "\n"))];

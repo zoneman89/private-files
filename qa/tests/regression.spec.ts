@@ -1,8 +1,9 @@
 // Confirmed app bugs (see qa/FINDINGS.md). Each test fails until its bug is fixed; then it stays as a guard.
-import { test, expect, makePdf, pdf, pdfText, asIn, fixture, unzip, imageInfo, NOISE, type Out, type App, type FileIn } from "../lib";
+import { test, expect, makePdf, pdf, pdfText, asIn, fixture, unzip, imageInfo, csvRows, zipText, NOISE, type Out, type App, type FileIn } from "../lib";
 import { test as base, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
-import { PDFDocument, PDFName, degrees } from "pdf-lib";
+import { PDFDocument, PDFName, StandardFonts, degrees } from "pdf-lib";
+import { gzipSync, strToU8, zipSync } from "fflate";
 import zlib from "node:zlib";
 
 const OWNER_AES = fixture("owner-only.pdf", "application/pdf");      // opens without a password, AES-256 owner restrictions
@@ -361,4 +362,151 @@ for (const s of ["Согласовано", "Ελληνικά", "تمت المو�
 test("a file that only pretends to be HEIC is explained", async ({ app }) => {
   const msg = await app.fails("convert", [text("fake.heic", "not a photo", "image/heic")], { format: "image/jpeg" });
   expect(msg).toMatch(/not really a HEIC/);
+});
+
+// ---------- found by QA 2026-12-27
+const textPdf = async (name: string, pages: [number, number, string][][]): Promise<FileIn> => {
+  const d = await PDFDocument.create(), font = await d.embedFont(StandardFonts.Helvetica);
+  for (const items of pages) { const p = d.addPage([595, 842]); for (const [x, y, s] of items) p.drawText(s, { x, y: 842 - y, size: 10, font }); }
+  return { name, type: "application/pdf", data: await d.save() };
+};
+const tableRow = (y: number, cells: string[]) => cells.map((s, i) => [[50, 130, 280, 370, 460][i], y, s] as [number, number, string]).filter(c => c[2]);
+const OX = "http://schemas.openxmlformats.org/";
+const ooxmlFile = (name: string, main: string, type: string, parts: Record<string, string>): FileIn => ({ name, type: "", data: zipSync(Object.fromEntries(Object.entries({
+  "[Content_Types].xml": `<Types xmlns="${OX}package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/${main}" ContentType="application/vnd.openxmlformats-officedocument.${type}.main+xml"/>${main.startsWith("xl") ? `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>` : ""}</Types>`,
+  "_rels/.rels": `<Relationships xmlns="${OX}package/2006/relationships"><Relationship Id="rId1" Type="${OX}officeDocument/2006/relationships/officeDocument" Target="${main}"/></Relationships>`, ...parts,
+}).map(([k, v]) => [k, strToU8('<?xml version="1.0" encoding="UTF-8" standalone="yes"?>' + v)]))) });
+// style 1 = a date
+const xlsxFile = (sheet: string) => ooxmlFile("book.xlsx", "xl/workbook.xml", "spreadsheetml.sheet", {
+  "xl/workbook.xml": `<workbook xmlns="${OX}spreadsheetml/2006/main" xmlns:r="${OX}officeDocument/2006/relationships"><sheets><sheet name="Data" sheetId="1" r:id="rId1"/></sheets></workbook>`,
+  "xl/_rels/workbook.xml.rels": `<Relationships xmlns="${OX}package/2006/relationships"><Relationship Id="rId1" Type="${OX}officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="${OX}officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`,
+  "xl/styles.xml": `<styleSheet xmlns="${OX}spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Arial"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf/></cellStyleXfs><cellXfs count="2"><xf/><xf numFmtId="14" applyNumberFormat="1"/></cellXfs></styleSheet>`,
+  "xl/worksheets/sheet1.xml": `<worksheet xmlns="${OX}spreadsheetml/2006/main">${sheet}</worksheet>`,
+});
+const str = (ref: string, t: string) => `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${t}</t></is></c>`;
+const wt = (s: string) => `<w:t xml:space="preserve">${s}</w:t>`;
+const wordFile = (rows: string[][], after = "<w:p/>") => ooxmlFile("table.docx", "word/document.xml", "wordprocessingml.document", {
+  "word/document.xml": `<w:document xmlns:w="${OX}wordprocessingml/2006/main"><w:body><w:tbl><w:tblPr/><w:tblGrid>${"<w:gridCol w:w=\"2000\"/>".repeat(rows[0].length)}</w:tblGrid>${rows.map(r => `<w:tr>${r.map(c => `<w:tc><w:tcPr><w:tcW w:w="2000" w:type="dxa"/></w:tcPr><w:p><w:r>${c}</w:r></w:p></w:tc>`).join("")}</w:tr>`).join("")}</w:tbl>${after}<w:sectPr/></w:body></w:document>`,
+});
+
+test("PDF → CSV: a column that is empty on page 2 does not move that page's other columns", async ({ app }) => {
+  const f = await textPdf("statement.pdf", [
+    [...tableRow(60, ["Date", "Description", "Debit", "Credit", "Balance"]), ...tableRow(85, ["01/01/2026", "Salary", "", "9000.00", "9500.00"]), ...tableRow(110, ["02/01/2026", "Rent", "3000.00", "", "6500.00"])],
+    [...tableRow(60, ["03/01/2026", "Food", "200.00", "", "6300.00"]), ...tableRow(85, ["04/01/2026", "Gas", "100.00", "", "6200.00"])]]);
+  const [o] = await app.ok("docconv", [f], { to: "csv" });
+  expect(csvRows(o.data)[3]).toEqual(["03/01/2026", "Food", "200", "", "6300"]);
+});
+test("PDF → CSV: a table row with an empty cell stays its own row", async ({ app }) => {
+  const rows = [["Name", "City", "Role"], ["Dana Levi", "Haifa", "Manager"], ["Yossi Cohen", "", "Clerk"], ["Noa Bar", "Eilat", ""], ["Avi Paz", "Lod", "Driver"]];
+  const [o] = await app.ok("docconv", [await textPdf("staff.pdf", [rows.flatMap((r, i) => tableRow(60 + i * 13, r))])], { to: "csv" });
+  expect(csvRows(o.data)).toEqual(rows);
+});
+test("Excel → CSV: a date stays a date, not a serial number", async ({ app }) => {
+  const [o] = await app.ok("docconv", [xlsxFile(`<sheetData><row r="1">${str("A1", "Date")}${str("B1", "Item")}</row><row r="2"><c r="A2" s="1"><v>46023</v></c>${str("B2", "Rent")}</row></sheetData>`)], { to: "csv" });
+  expect(csvRows(o.data)[1][0]).toMatch(/2026/);
+});
+test("Excel → CSV: cells merged downwards do not move the next row's columns", async ({ app }) => {
+  const [o] = await app.ok("docconv", [xlsxFile(`<sheetData><row r="1">${str("A1", "Region")}${str("B1", "City")}${str("C1", "Boss")}</row><row r="2">${str("A2", "North")}${str("B2", "Haifa")}${str("C2", "Dana")}</row><row r="3">${str("B3", "Acre")}${str("C3", "Noa")}</row></sheetData><mergeCells count="1"><mergeCell ref="A2:A3"/></mergeCells>`)], { to: "csv" });
+  expect(csvRows(o.data)[2].slice(1)).toEqual(["Acre", "Noa"]);
+});
+test("Excel / Word → CSV: two lines in one cell are not glued into one word", async ({ app }) => {
+  const [x] = await app.ok("docconv", [xlsxFile(`<sheetData><row r="1">${str("A1", "Address")}${str("B1", "Id")}</row><row r="2">${str("A2", "Herzl 5\nHaifa")}${str("B2", "a")}</row></sheetData>`)], { to: "csv" });
+  const [w] = await app.ok("docconv", [wordFile([[wt("Address"), wt("Id")], [wt("Herzl 5") + "<w:br/>" + wt("Haifa"), wt("a")]])], { to: "csv" });
+  for (const o of [x, w]) { expect.soft(o.data.toString()).toMatch(/Herzl 5\s+Haifa/); }
+});
+test("Word → CSV: an area code in brackets, (03), is not turned into -3", async ({ app }) => {
+  const [o] = await app.ok("docconv", [wordFile([[wt("City"), wt("Code")], [wt("Tel Aviv"), wt("(03)")]])], { to: "csv" });
+  expect(csvRows(o.data)[1][1]).toBe("(03)");
+});
+test("Word → text: a document that ends with a table does not hang the Office engine", async ({ app }) => {
+  test.setTimeout(60_000);   // normally 1-2 s; the engine's own rescue gives up after 3 minutes
+  const [o] = await app.ok("docconv", [fixture("statement-en.docx")], { to: "txt" });
+  expect(o.data.toString()).toContain("Balance");
+});
+test("an old Hebrew .txt (Windows encoding) → PDF is readable", async ({ app }) => {
+  const heb = [...Array(3)].map(() => "שלום דנה זהו מכתב ישן").join("\n");
+  const data = Buffer.from([...heb].map(c => c >= "א" && c <= "ת" ? c.charCodeAt(0) - 0x5d0 + 0xe0 : c.charCodeAt(0)));
+  const [o] = await app.ok("office", [{ name: "old.txt", type: "text/plain", data }]);
+  expect((await pdfText(o.data)).join(" ")).toMatch(/שלום|םולש/);
+});
+test("watermark: closing punctuation of Hebrew text is on the left", async ({ app }) => {
+  // "ייי." : the full stop is the only ink near the baseline that is not part of a yod (yods hang from the top)
+  const [w] = await app.ok("watermark", [await makePdf(1)], { text: "ייייי.", angle: "0", opacity: "0.5", color: "#111827" });
+  const [img] = await app.ok("pdf2img", [{ name: "w.pdf", type: "application/pdf", data: w.data }], { dpi: "72", format: "image/png" });
+  const x = await app.page.evaluate(async b64 => {
+    const bmp = await createImageBitmap(new Blob([Uint8Array.from(atob(b64), c => c.charCodeAt(0))], { type: "image/png" }));
+    const c = new OffscreenCanvas(bmp.width, bmp.height), g = c.getContext("2d")!; g.drawImage(bmp, 0, 0);
+    const d = g.getImageData(0, 0, c.width, c.height).data; let low = -1, sum = 0, n = 0;
+    for (let y = c.height - 1; y > 200; y--) for (let i = 0; i < c.width; i++) if (d[(y * c.width + i) * 4] < 200) { if (low < 0) low = y; if (low - y < 4) { sum += i; n++; } }
+    return sum / n / c.width;
+  }, img.data.toString("base64"));
+  expect(x, "horizontal place of the full stop (0 = left)").toBeLessThan(0.5);
+});
+test("Images → PDF: a WebP named .jpg (or a JPG named .png) works, as in Convert", async ({ app }) => {
+  const webp = await app.image("photo", { w: 400, h: 300, type: "image/webp" }), jpg = await app.image("photo", { w: 400, h: 300, type: "image/jpeg" });
+  for (const f of [{ ...webp, name: "whatsapp.jpg", type: "image/jpeg" }, { ...jpg, name: "screen.png", type: "image/png" }]) {
+    const r = await app.run("images", [f]);
+    expect.soft(r.kind, `${f.name}: ${r.status}`).toBe("done");
+  }
+});
+test("extract: a single .gz file (not a .tar.gz) is unpacked", async ({ app }) => {
+  const r = await app.run("extract", [{ name: "note.txt.gz", type: "application/gzip", data: gzipSync(strToU8("hello")) }]);
+  app.takeErrors();   // libarchive prints its own "Unrecognized archive format"
+  expect(r.kind, r.status).toBe("done");
+  expect(r.outputs[0].data.toString()).toBe("hello");
+});
+test("PDF → Word: newspaper columns are text, not a table", async ({ app }) => {
+  const f = await textPdf("news.pdf", [[0, 1, 2].flatMap(c => [...Array(8)].map((_, i) => [50 + c * 180, 100 + i * 13, `col${c + 1} line${i + 1} some words here`] as [number, number, string]))]);
+  const [o] = await app.ok("pdf2word", [f]);
+  expect(zipText(o.data, "word/document.xml")).not.toContain("<w:tbl>");
+  const text = zipText(o.data, "word/document.xml").replace(/<[^>]+>/g, " ");
+  const at = ["col1 line1", "col1 line8", "col2 line1", "col2 line8", "col3 line1", "col3 line8"].map(t => text.indexOf(t));
+  expect(at).toEqual([...at].sort((x, y) => x - y));   // column after column
+  expect(at[0]).toBeGreaterThanOrEqual(0);
+});
+test("compress video: a vertical 1080×1920 phone video at 720p keeps 720 pixels across", async ({ app }) => {
+  const [o] = await app.ok("vcompress", [await app.video(1, { w: 1080, h: 1920, audio: false })], { quality: "medium", maxHeight: "720" });
+  expect((await app.media(o)).width).toBeGreaterThanOrEqual(720);
+});
+
+// guards for the fixes above: the cases next to the bugs
+test("PDF → CSV: wrapped text stays in its cell, also when it is as tight as the rows", async ({ app }) => {
+  const f = await textPdf("wrap.pdf", [[...tableRow(60, ["Date", "Description", "Debit", "Credit", "Balance"]), ...tableRow(73, ["01/01/2026", "Card payment", "10.00", "", "90.00"]), ...tableRow(86, ["", "abroad"]),
+    ...tableRow(99, ["02/01/2026", "Salary", "", "50.00", "140.00"]), ...tableRow(112, ["03/01/2026", "Rent", "40.00", "", "100.00"])]]);
+  const [o] = await app.ok("docconv", [f], { to: "csv" });
+  expect(csvRows(o.data)).toEqual([["Date", "Description", "Debit", "Credit", "Balance"], ["01/01/2026", "Card payment abroad", "10", "", "90"], ["02/01/2026", "Salary", "", "50", "140"], ["03/01/2026", "Rent", "40", "", "100"]]);
+});
+test("PDF → CSV: a page with a different table keeps its own columns", async ({ app }) => {
+  const f = await textPdf("two.pdf", [
+    [...tableRow(60, ["Date", "Description", "Debit", "Credit", "Balance"]), ...tableRow(85, ["01/01/2026", "Salary", "1.00", "2.00", "3.00"])],
+    [[90, 60, "Branch"], [215, 60, "Phone number of branch"], [90, 85, "Haifa"], [215, 85, "04-1234567"]]]);
+  const [o] = await app.ok("docconv", [f], { to: "csv" });
+  expect(csvRows(o.data).slice(2)).toEqual([["Branch", "Phone number of branch"], ["Haifa", "04-1234567"]]);
+});
+test("PDF → Word: a table of short words is still a table", async ({ app }) => {
+  const rows = [["Name", "City", "Role"], ["Dana Levi", "Haifa", "Manager"], ["Yossi Cohen", "", "Clerk"], ["Noa Bar", "Eilat", "Clerk"], ["Avi Paz", "Lod", "Driver"], ["Gal Or", "Acre", "Driver"]];
+  const [o] = await app.ok("pdf2word", [await textPdf("staff.pdf", [rows.flatMap((r, i) => tableRow(60 + i * 13, r))])]);
+  const xml = zipText(o.data, "word/document.xml");
+  expect(xml.match(/<w:tr>/g)?.length).toBe(6);
+});
+test("Excel → CSV: numbers, percent and a cell merged both ways", async ({ app }) => {
+  const [o] = await app.ok("docconv", [xlsxFile(`<sheetData><row r="1">${str("A1", "Title")}${str("C1", "x")}</row><row r="2">${str("C2", "y")}</row><row r="3"><c r="A3"><v>1234.5</v></c>${str("B3", "b")}${str("C3", "z")}</row></sheetData><mergeCells count="1"><mergeCell ref="A1:B2"/></mergeCells>`)], { to: "csv" });
+  expect(csvRows(o.data)).toEqual([["Title", "", "x"], ["", "", "y"], ["1234.5", "b", "z"]]);
+});
+test("an old French .txt keeps its accents", async ({ app }) => {
+  const [o] = await app.ok("office", [{ name: "fr.txt", type: "text/plain", data: Buffer.from("Facture créée à Orléans, café payé", "latin1") }]);
+  expect((await pdfText(o.data)).join(" ")).toContain("créée à Orléans");
+});
+test("extract: a lone .bz2 is explained; a damaged .gz too", async ({ app }) => {
+  expect(await app.fails("extract", [{ name: "note.txt.bz2", data: Buffer.from("BZh9") }])).toMatch(/single compressed file/);
+  expect(await app.fails("extract", [{ name: "note.txt.gz", data: Buffer.from("nope") }])).toMatch(/damaged/);
+});
+test("a damaged picture is explained in plain words", async ({ app }) => {
+  for (const tool of ["images", "convert"]) expect(await app.fails(tool, [{ name: "bad.jpg", type: "image/jpeg", data: Buffer.from("not a picture") }])).toMatch(/Couldn't read bad\.jpg/);
+});
+test("Word → text: an OpenDocument file that ends with a table", async ({ app }) => {
+  test.setTimeout(60_000);
+  const [odt] = await app.ok("docconv", [fixture("statement-en.docx")], { to: "odf" });
+  const [o] = await app.ok("docconv", [asIn(odt)], { to: "txt" });
+  expect(o.data.toString()).toContain("Balance");
 });

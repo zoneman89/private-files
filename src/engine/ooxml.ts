@@ -54,10 +54,10 @@ export function xlsx(sheets: Sheet[]): Uint8Array {
   return zip(files);
 }
 
-// "4,900" / "-12.50" / "(1,200)" -> number; anything else stays text (dates, IDs with leading zeros, currency signs)
+// "4,900" / "-12.50" / "(1,200)" -> number; anything else stays text (dates, IDs with leading zeros, area codes "(03)", currency signs)
 export function toNumber(s: string): Cell {
   const t = s.trim();
-  if (!/^\(?-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?\)?$/.test(t) || /^0\d/.test(t) || t.replace(/\D/g, "").length > 15) return t;
+  if (!/^\(?-?(\d{1,3}(,\d{3})+|\d+)(\.\d+)?\)?$/.test(t) || /^\(?-?0\d/.test(t) || t.replace(/\D/g, "").length > 15) return t;
   const neg = t.startsWith("(") && t.endsWith(")");
   const n = Number(t.replace(/[(),]/g, ""));
   return Number.isFinite(n) ? (neg ? -n : n) : t;
@@ -69,11 +69,24 @@ export const csv = (rows: Cell[][]) => new TextEncoder().encode("﻿" + rows.map
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }).join(",")).join("\r\n") + "\r\n");
 
+// Text files as people have them: UTF-8, UTF-16, or an old Windows encoding. Hebrew words are runs of the bytes E0-FA;
+// in Western text those are accented letters, which mostly stand alone between plain ones.
+export function decodeText(data: Uint8Array): string {
+  const utf16 = data[0] === 0xff && data[1] === 0xfe ? "utf-16le" : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : "";
+  try { return new TextDecoder(utf16 || "utf-8", { fatal: true }).decode(data); } catch {}
+  let inRuns = 0, alone = 0;
+  for (let i = 0; i < data.length;) {
+    let j = i;
+    while (j < data.length && data[j] >= 0xe0 && data[j] <= 0xfa) j++;
+    if (j - i > 1) inRuns += j - i; else if (j > i) alone++;
+    i = Math.max(j, i + 1);
+  }
+  return new TextDecoder(inRuns > alone ? "windows-1255" : "windows-1252").decode(data);
+}
+
 // CSV as people have it: comma, semicolon or tab; UTF-8, UTF-16 or the old Hebrew Windows encoding; quoted cells
 export function parseCsv(data: Uint8Array): Cell[][] {
-  const utf16 = data[0] === 0xff && data[1] === 0xfe ? "utf-16le" : data[0] === 0xfe && data[1] === 0xff ? "utf-16be" : "";
-  let s: string;
-  try { s = new TextDecoder(utf16 || "utf-8", { fatal: true }).decode(data); } catch { s = new TextDecoder("windows-1255").decode(data); }
+  let s = decodeText(data);
   const hint = /^sep=(.)\r?\n/i.exec(s);
   if (hint) s = s.slice(hint[0].length);
   const first = s.slice(0, 20_000).replace(/"[^"]*"/g, "").split(/\r?\n/).find(l => l.trim()) || "";

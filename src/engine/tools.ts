@@ -1,7 +1,7 @@
 // Every tool: what it accepts, its options, and how it runs. The UI is generated from this list.
 import { call, isImage, isPdf, libarchive, normalizeImages, payloads, toPayload, type Output } from "./rpc";
 import { convertMedia, mediaDuration, ocrPage, officeConvert, type EngineId, type MediaJob } from "./engines";
-import { convertDoc, csvAsXlsx, DOC_EXT, type Target } from "./docconvert";
+import { convertDoc, forOffice, DOC_EXT, type Target } from "./docconvert";
 
 export type Option = [value: string, label: string, hint?: string];
 export type Field = {
@@ -67,6 +67,18 @@ function flatten(obj: Record<string, any>, prefix = "", out: { path: string; fil
   return out;
 }
 
+// notes.txt.gz: one compressed file, not an archive (.tar.gz is), which libarchive does not open
+async function singleFile(f: File): Promise<Output | null> {
+  const kind = /\.(gz|bz2|xz)$/i.exec(f.name)?.[1].toLowerCase();
+  if (!kind || /\.tar\.\w+$/i.test(f.name)) return null;
+  if (kind !== "gz") throw new Error(`${f.name} is a single compressed file, not an archive. This tool opens .gz, .zip, .7z, .rar and .tar.${kind} files, but not a lone .${kind}.`);
+  let data: Uint8Array;
+  try { data = new Uint8Array(await new Response(f.stream().pipeThrough(new DecompressionStream("gzip"))).arrayBuffer()); }
+  catch { throw new Error(`Couldn't open ${f.name}: it is damaged or not really a .gz file.`); }
+  if (new TextDecoder().decode(data.subarray(257, 262)) === "ustar") return null;   // a tar inside after all
+  return { name: f.name.replace(/\.gz$/i, "") || "file", type: "application/octet-stream", data };
+}
+
 export const TOOLS: Tool[] = [
   // ----- Organize
   { group: "Organize", id: "merge", title: "Merge PDFs", desc: "Combine PDFs into one file, in the order listed.", ...PDF, multiple: true,
@@ -126,7 +138,7 @@ export const TOOLS: Tool[] = [
     accept: ".doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.rtf,.txt,.csv", multiple: true, check: f => OFFICE_EXT.test(f.name), engine: "office",
     run: async (files, _o, _st, ctx) => {
       const outs: Output[] = [];
-      for (const [i, f] of files.entries()) outs.push(await officeConvert(await csvAsXlsx(f), "pdf", (m, p) => ctx.progress(files.length > 1 ? `File ${i + 1}/${files.length}: ${m}` : m, p)));
+      for (const [i, f] of files.entries()) outs.push(await officeConvert(await forOffice(f), "pdf", (m, p) => ctx.progress(files.length > 1 ? `File ${i + 1}/${files.length}: ${m}` : m, p)));
       return outs;
     } },
 
@@ -254,6 +266,8 @@ export const TOOLS: Tool[] = [
     accept: ".zip,.rar,.7z,.tar,.gz,.tgz,.bz2,.xz", multiple: false, check: () => true,
     fields: [{ id: "password", label: "Password (if protected)", type: "password", placeholder: "optional" }],
     run: async ([f], o) => {
+      const single = await singleFile(f);
+      if (single) return [single];
       const Archive = await libarchive();
       const arc = await Archive.open(f);
       if (o.password) await arc.usePassword(o.password);
